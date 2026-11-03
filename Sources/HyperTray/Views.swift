@@ -93,7 +93,6 @@ struct HomeView: View {
                         }.padding(16).frame(maxWidth: .infinity, minHeight: 145, alignment: .topLeading).background(panelColor, in: RoundedRectangle(cornerRadius: 12)).overlay(RoundedRectangle(cornerRadius: 12).stroke(.primary.opacity(0.12)))
                     }
                 }
-                Button("Notifications automation") { create(.notifications) }.buttonStyle(.link).font(.caption)
             }.frame(maxWidth: 672).padding(.horizontal, 32).padding(.vertical, 48).frame(maxWidth: .infinity)
         }
     }

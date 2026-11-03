@@ -1,6 +1,6 @@
 # HyperTray
 
-A native macOS menu-bar automation app, rewritten in Swift and SwiftUI from HyperTray for Glaze. Add independent menu-bar items for USB devices, Dock badges, ping latency, website availability, or scheduled shell scripts. Automations and settings are stored locally in `~/Library/Application Support/HyperTray/automations.json`.
+A native macOS menu-bar automation app, rewritten in Swift and SwiftUI from HyperTray for Glaze. Add independent menu-bar items for USB devices, ping latency, website availability, or scheduled shell scripts. Automations and settings are stored locally in `~/Library/Application Support/HyperTray/automations.json`.
 
 ## Build and run
 
@@ -16,7 +16,7 @@ The app stays running when its window is closed. Reopen it from the Dock, or cho
 
 ## Automations
 
-Create an automation in the sidebar, configure it, then choose **Save**. Each enabled automation has its own status item; click it to see details. Ping popovers show a 15-minute graph and site popovers show sample-based availability over the last 24 hours. History is held in memory and resets when the app quits. The refresh interval is at least 30 seconds for scripts and 4 seconds for other monitors. USB monitors let you select devices from the IORegistry and track their serial number or bus location; Dock Badge uses System Events and requires Accessibility and Automation permissions. Site monitors support up to six HTTP(S) URLs.
+Create an automation in the sidebar, configure it, then choose **Save**. Each enabled automation has its own status item; click it to see details. Ping popovers show a 15-minute graph and site popovers show sample-based availability over the last 24 hours. History is held in memory and resets when the app quits. The refresh interval is at least 30 seconds for scripts and 4 seconds for other monitors. USB monitors let you select devices from the IORegistry and track their serial number or bus location. Existing legacy Dock Badge automations remain readable and require Accessibility and Automation permissions. Site monitors support up to six HTTP(S) URLs.
 
 A script is run with `/bin/bash` and must exit within five seconds, printing one JSON object with `text` and/or `icon`. `text` is capped at 10 characters; `icon` is a Lucide icon name; `icon_color` accepts hex or RGB color values. For example:
 
