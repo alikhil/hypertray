@@ -55,7 +55,7 @@ enum Monitor {
             case .script:
                 guard !a.scriptPath.isEmpty else { return ResultState(detail: "Set a script path to start", summary: "No script selected") }
                 let result: String
-                do { result = try runProcess("/bin/bash", [a.scriptPath], allowNonzeroWithOutput: true) }
+                do { result = try runProcess("/bin/bash", [a.scriptPath], allowNonzeroWithOutput: true, shouldCancel: { Task.isCancelled }) }
                 catch { return ResultState(detail: error.localizedDescription, icon: "circle-x", color: "#FF3B30", summary: error.localizedDescription) }
                 do {
                     let output = try ScriptOutput.parse(Data(result.utf8))
@@ -68,7 +68,7 @@ enum Monitor {
             case .ping:
                 let host = a.host.trimmingCharacters(in: .whitespacesAndNewlines)
                 guard !host.isEmpty, host.range(of: "^[A-Za-z0-9.:_-]{1,253}$", options: .regularExpression) != nil, !host.hasPrefix("-") else { throw error("Enter a valid host name or IP address.") }
-                let output = try runProcess("/sbin/ping", ["-c", "1", "-W", "2000", host], timeout: 4)
+                let output = try runProcess("/sbin/ping", ["-c", "1", "-W", "2000", host], timeout: 4, shouldCancel: { Task.isCancelled })
                 let pattern = try NSRegularExpression(pattern: "time[=<]([0-9.]+)\\s*ms")
                 guard let match = pattern.firstMatch(in: output, range: NSRange(output.startIndex..., in: output)), let range = Range(match.range(at: 1), in: output), let ms = Double(output[range]) else { throw error("Host did not respond.") }
                 return ResultState(text: a.thresholdMode ? "" : String(format: "%.0f ms", ms), detail: String(format: "%@ · %.1f ms", host, ms), good: !a.thresholdMode || ms <= a.threshold, pingMilliseconds: ms, level: (!a.thresholdMode || ms <= a.threshold) ? .all : .none)
@@ -78,13 +78,14 @@ enum Monitor {
                 guard !entries.isEmpty else { throw error("Add at least one URL.") }
                 var details: [String] = []; var up = 0; var checks: [SiteCheck] = []
                 for entry in entries {
+                    if Task.isCancelled { return ResultState(detail: "Check cancelled.") }
                     let value = entry.contains("://") ? entry : "https://" + entry
                     guard let url = URL(string: value), ["http", "https"].contains(url.scheme?.lowercased() ?? ""), url.host != nil else { details.append("\(entry): invalid URL"); checks.append(SiteCheck(url: entry, ok: false)); continue }
                     do { var request = URLRequest(url: url); request.timeoutInterval = 5; let (_, response) = try await URLSession.shared.data(for: request); let code = (response as? HTTPURLResponse)?.statusCode ?? 0; let ok = (200..<400).contains(code); if ok { up += 1 }; details.append("\(entry): \(code)"); checks.append(SiteCheck(url: entry, ok: ok)) } catch { details.append("\(entry): unavailable"); checks.append(SiteCheck(url: entry, ok: false)) }
                 }
                 return ResultState(detail: details.joined(separator: "\n"), good: up == entries.count, siteChecks: checks, level: up == 0 ? .none : (up == entries.count ? .all : .partial), summary: "\(up)/\(entries.count) up")
             case .usb:
-                let available = try USBScanner.scan()
+                let available = try USBScanner.scan(shouldCancel: { Task.isCancelled })
                 let selected = a.selectedDevices ?? []
                 if !selected.isEmpty {
                     let connected = Set(available.map(\.id))
@@ -118,7 +119,7 @@ enum Monitor {
                   return rows
                 end tell
                 """
-                let output = try runProcess("/usr/bin/osascript", ["-e", script])
+                let output = try runProcess("/usr/bin/osascript", ["-e", script], shouldCancel: { Task.isCancelled })
                 guard let row = output.components(separatedBy: .newlines).first(where: { $0.components(separatedBy: "\t").first?.caseInsensitiveCompare(a.appName) == .orderedSame }) else { throw error("App not found in the Dock.") }
                 let badge = row.components(separatedBy: "\t").dropFirst().first ?? ""
                 let lit = !badge.isEmpty && badge != "0"
@@ -132,8 +133,8 @@ enum Monitor {
 
 /// Reads only USB device nodes, not unrelated registry properties.
 enum USBScanner {
-    static func scan() throws -> [USBDevice] {
-        let output = try runProcess("/usr/sbin/ioreg", ["-p", "IOUSB", "-a", "-l", "-w", "0"], timeout: 10, maxOutput: 8 * 1_048_576)
+    static func scan(shouldCancel: () -> Bool = { false }) throws -> [USBDevice] {
+        let output = try runProcess("/usr/sbin/ioreg", ["-p", "IOUSB", "-a", "-l", "-w", "0"], timeout: 10, maxOutput: 8 * 1_048_576, shouldCancel: shouldCancel)
         return try parse(Data(output.utf8))
     }
     static func parse(_ data: Data) throws -> [USBDevice] {

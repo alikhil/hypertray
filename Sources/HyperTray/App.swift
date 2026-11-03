@@ -10,6 +10,9 @@ import AppKit
     private var items: [UUID: NSStatusItem] = [:]
     private var popoverHandlers: [UUID: StatusPopoverHandler] = [:]
     private var tasks: [UUID: Task<Void, Never>] = [:]
+    private var scheduled: [UUID: Automation] = [:]
+    private var retiring: [UUID: Task<Void, Never>] = [:]
+    private var retirementTokens: [UUID: UUID] = [:]
     private let file: URL
     init() {
         let dir = ProcessInfo.processInfo.environment["HYPERTRAY_DATA_DIR"].map { URL(fileURLWithPath: $0, isDirectory: true) } ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("HyperTray", isDirectory: true)
@@ -34,28 +37,57 @@ import AppKit
     }
     func delete(_ id: UUID) { automations.removeAll { $0.id == id }; selected = automations.first?.id; save() }
     func refresh() {
-        tasks.values.forEach { $0.cancel() }; tasks.removeAll()
-        for handler in popoverHandlers.values { handler.popover.close() }; popoverHandlers.removeAll()
-        for item in items.values { NSStatusBar.system.removeStatusItem(item) }; items.removeAll()
-        for a in automations where a.enabled {
-            let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength); items[a.id] = item
-            if a.kind == .ping || a.kind == .sites || a.kind == .usb {
-                let handler = StatusPopoverHandler(store: self, id: a.id)
-                popoverHandlers[a.id] = handler
+        var desired: [UUID: Automation] = [:]
+        for automation in automations where automation.enabled { desired[automation.id] = automation }
+        let diff = ScheduleDiff(current: scheduled, desired: desired)
+        for id in diff.removed.union(diff.changed) {
+            retireMonitor(id)
+            popoverHandlers.removeValue(forKey: id)?.popover.close()
+            if let item = items.removeValue(forKey: id) { NSStatusBar.system.removeStatusItem(item) }
+            results.removeValue(forKey: id)
+            scheduled.removeValue(forKey: id)
+        }
+        for automation in automations where diff.changed.contains(automation.id) && desired[automation.id] != nil {
+            let id = automation.id
+            // A duplicate ID in a damaged store cannot start two monitors.
+            guard scheduled[id] == nil, desired[id] == automation else { continue }
+            scheduled[id] = automation
+            let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength); items[id] = item
+            if automation.kind == .ping || automation.kind == .sites || automation.kind == .usb {
+                let handler = StatusPopoverHandler(store: self, id: id)
+                popoverHandlers[id] = handler
                 item.button?.target = handler; item.button?.action = #selector(StatusPopoverHandler.toggle(_:))
             }
-            update(a, ResultState())
-            tasks[a.id] = Task { [weak self] in
+            update(automation, ResultState())
+            let previous = retiring.removeValue(forKey: id)
+            retirementTokens.removeValue(forKey: id)
+            tasks[id] = Task { [weak self] in
+                // Let the old check stop before running its replacement.
+                if let previous { await previous.value }
                 while !Task.isCancelled {
-                    let result = await Task.detached { await Monitor.check(a) }.value
+                    let worker = Task.detached { await Monitor.check(automation) }
+                    let result = await withTaskCancellationHandler(operation: { await worker.value }, onCancel: { worker.cancel() })
                     guard !Task.isCancelled, let self else { return }
-                    self.results[a.id] = result
-                    if a.kind == .ping { self.history.recordPing(host: a.host, milliseconds: result.pingMilliseconds) }
-                    if a.kind == .sites { self.history.recordSites(result.siteChecks) }
-                    self.update(a, result)
-                    try? await Task.sleep(nanoseconds: UInt64(max(a.kind == .script ? 30 : 4, min(a.interval, 86400)) * 1_000_000_000))
+                    self.results[id] = result
+                    if automation.kind == .ping { self.history.recordPing(host: automation.host, milliseconds: result.pingMilliseconds) }
+                    if automation.kind == .sites { self.history.recordSites(result.siteChecks) }
+                    self.update(automation, result)
+                    try? await Task.sleep(nanoseconds: UInt64(max(automation.kind == .script ? 30 : 4, min(automation.interval, 86400)) * 1_000_000_000))
                 }
             }
+        }
+    }
+    private func retireMonitor(_ id: UUID) {
+        guard let task = tasks.removeValue(forKey: id) else { return }
+        task.cancel()
+        retiring[id] = task
+        let token = UUID()
+        retirementTokens[id] = token
+        Task { [weak self] in
+            await task.value
+            guard let self, self.retirementTokens[id] == token else { return }
+            self.retiring.removeValue(forKey: id)
+            self.retirementTokens.removeValue(forKey: id)
         }
     }
     func update(_ a: Automation, _ result: ResultState) {

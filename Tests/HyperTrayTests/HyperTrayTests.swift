@@ -171,4 +171,17 @@ final class HyperTrayTests: XCTestCase {
         XCTAssertFalse(plan.automations.isEmpty)
     }
 
+    func testScheduleDiffOnlyRestartsChangedAutomations() {
+        let first = Automation(kind: .script)
+        let second = Automation(kind: .ping)
+        let current = [first.id: first, second.id: second]
+        var renamed = second; renamed.name = "Updated"
+        let plan = ScheduleDiff(current: current, desired: [first.id: first, renamed.id: renamed])
+        XCTAssertEqual(plan.changed, [second.id]); XCTAssertTrue(plan.removed.isEmpty)
+        let removed = ScheduleDiff(current: current, desired: [first.id: first])
+        XCTAssertEqual(removed.removed, [second.id]); XCTAssertTrue(removed.changed.isEmpty)
+        let unchanged = ScheduleDiff(current: current, desired: current)
+        XCTAssertTrue(unchanged.changed.isEmpty); XCTAssertTrue(unchanged.removed.isEmpty)
+    }
+
 }
