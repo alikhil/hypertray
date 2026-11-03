@@ -192,4 +192,71 @@ final class HyperTrayTests: XCTestCase {
         XCTAssertThrowsError(try SiteInput.normalize((1...7).map { "https://site\($0).example" }))
     }
 
+    func testSiteChecksRunConcurrentlyAndKeepInputOrder() async {
+        let tracker = ProbeTracker()
+        let results = await SiteProbe.check(["up.example", "down.example", "missing.example", "ftp://invalid.example"], fetch: { request in await tracker.respond(request) })
+        XCTAssertEqual(results.map(\.check.url), ["up.example", "down.example", "missing.example", "ftp://invalid.example"])
+        XCTAssertEqual(results.map(\.check.ok), [true, false, false, false])
+        let maximum = await tracker.maximumActive
+        let requests = await tracker.requests
+        XCTAssertGreaterThan(maximum, 1)
+        XCTAssertTrue(requests.allSatisfy { $0.httpMethod == "GET" && $0.value(forHTTPHeaderField: "User-Agent") == "HyperTray/1.0 (availability check)" && $0.timeoutInterval == 8 })
+    }
+    func testHeaderProbeReturnsWithoutDownloadingBodyAndCancels() async {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [HeaderOnlyURLProtocol.self]
+        let request = URLRequest(url: URL(string: "https://up.example/")!)
+        let probe = HeaderProbe(configuration: configuration)
+        XCTAssertTrue(probe.responds(to: NSSelectorFromString("URLSession:dataTask:didReceiveResponse:completionHandler:")))
+        let code = await probe.fetch(request)
+        XCTAssertEqual(code, 200)
+        let never = URLRequest(url: URL(string: "https://never.example/")!)
+        let task = Task { await HeaderProbe(configuration: configuration).fetch(never) }
+        try? await Task.sleep(nanoseconds: 50_000_000)
+        task.cancel()
+        let cancelled = await task.value
+        XCTAssertNil(cancelled)
+    }
+    func testSchedulerAccountsForCheckDurationAndClampsInvalidIntervals() {
+        XCTAssertEqual(ScheduleDiff.delay(interval: 30, kind: .sites, elapsed: 8), 22)
+        XCTAssertEqual(ScheduleDiff.delay(interval: 30, kind: .sites, elapsed: 40), 0)
+        XCTAssertEqual(ScheduleDiff.delay(interval: .nan, kind: .script, elapsed: 0), 30)
+        XCTAssertEqual(ScheduleDiff.delay(interval: 100_000, kind: .ping, elapsed: 0), 86_400)
+    }
+
+    func testLocalHeaderProbeWhenRequested() async throws {
+        guard let raw = ProcessInfo.processInfo.environment["HYPERTRAY_TEST_HTTP_URL"], let url = URL(string: raw) else { throw XCTSkip("Local HTTP test is opt-in") }
+        let started = Date()
+        let code = await HeaderProbe().fetch(URLRequest(url: url))
+        XCTAssertEqual(code, 200)
+        XCTAssertLessThan(Date().timeIntervalSince(started), 3)
+    }
+
+}
+
+private actor ProbeTracker {
+    private var active = 0
+    private(set) var maximumActive = 0
+    private(set) var requests: [URLRequest] = []
+    func respond(_ request: URLRequest) async -> Int? {
+        active += 1
+        maximumActive = max(maximumActive, active)
+        requests.append(request)
+        try? await Task.sleep(nanoseconds: 50_000_000)
+        active -= 1
+        switch request.url?.host { case "up.example": return 200; case "down.example": return 503; default: return nil }
+    }
+}
+
+private final class HeaderOnlyURLProtocol: URLProtocol {
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func startLoading() {
+        guard request.url?.host != "never.example", let url = request.url,
+              let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: ["Content-Type": "text/plain", "Content-Length": "100000"]) else { return }
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: Data(repeating: 0, count: 4096))
+        // Do not finish the much larger response body.
+    }
+    override func stopLoading() {}
 }

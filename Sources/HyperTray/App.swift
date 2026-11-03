@@ -65,6 +65,7 @@ import AppKit
                 // Let the old check stop before running its replacement.
                 if let previous { await previous.value }
                 while !Task.isCancelled {
+                    let started = ProcessInfo.processInfo.systemUptime
                     let worker = Task.detached { await Monitor.check(automation) }
                     let result = await withTaskCancellationHandler(operation: { await worker.value }, onCancel: { worker.cancel() })
                     guard !Task.isCancelled, let self else { return }
@@ -72,7 +73,9 @@ import AppKit
                     if automation.kind == .ping { self.history.recordPing(host: automation.host, milliseconds: result.pingMilliseconds) }
                     if automation.kind == .sites { self.history.recordSites(result.siteChecks) }
                     self.update(automation, result)
-                    try? await Task.sleep(nanoseconds: UInt64(max(automation.kind == .script ? 30 : 4, min(automation.interval, 86400)) * 1_000_000_000))
+                    let elapsed = ProcessInfo.processInfo.systemUptime - started
+                    let delay = ScheduleDiff.delay(interval: automation.interval, kind: automation.kind, elapsed: elapsed)
+                    try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
                 }
             }
         }

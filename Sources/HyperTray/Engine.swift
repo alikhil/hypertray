@@ -76,14 +76,10 @@ enum Monitor {
                 var seen = Set<String>()
                 let entries = a.sites.components(separatedBy: .newlines).map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty && seen.insert($0).inserted }.prefix(6)
                 guard !entries.isEmpty else { throw error("Add at least one URL.") }
-                var details: [String] = []; var up = 0; var checks: [SiteCheck] = []
-                for entry in entries {
-                    if Task.isCancelled { return ResultState(detail: "Check cancelled.") }
-                    let value = entry.contains("://") ? entry : "https://" + entry
-                    guard let url = URL(string: value), ["http", "https"].contains(url.scheme?.lowercased() ?? ""), url.host != nil else { details.append("\(entry): invalid URL"); checks.append(SiteCheck(url: entry, ok: false)); continue }
-                    do { var request = URLRequest(url: url); request.timeoutInterval = 5; let (_, response) = try await URLSession.shared.data(for: request); let code = (response as? HTTPURLResponse)?.statusCode ?? 0; let ok = (200..<400).contains(code); if ok { up += 1 }; details.append("\(entry): \(code)"); checks.append(SiteCheck(url: entry, ok: ok)) } catch { details.append("\(entry): unavailable"); checks.append(SiteCheck(url: entry, ok: false)) }
-                }
-                return ResultState(detail: details.joined(separator: "\n"), good: up == entries.count, siteChecks: checks, level: up == 0 ? .none : (up == entries.count ? .all : .partial), summary: "\(up)/\(entries.count) up")
+                let results = await SiteProbe.check(Array(entries))
+                let checks = results.map(\.check)
+                let up = checks.filter(\.ok).count
+                return ResultState(detail: results.map(\.detail).joined(separator: "\n"), good: up == entries.count, siteChecks: checks, level: up == 0 ? .none : (up == entries.count ? .all : .partial), summary: "\(up)/\(entries.count) up")
             case .usb:
                 let available = try USBScanner.scan(shouldCancel: { Task.isCancelled })
                 let selected = a.selectedDevices ?? []
