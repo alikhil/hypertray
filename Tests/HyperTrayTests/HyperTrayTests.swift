@@ -85,4 +85,37 @@ final class HyperTrayTests: XCTestCase {
         XCTAssertNil(normalizeScriptColor("not-a-color"))
     }
 
+    func testTrayPresentationMatchesOriginalModes() {
+        var usb = Automation(kind: .usb)
+        usb.color = "#123456"; usb.offColor = "#654321"
+        let partial = TrayPresentation.make(automation: usb, result: ResultState(level: .partial))
+        XCTAssertEqual(partial.tint, "#FF9500")
+        XCTAssertEqual(partial.title, "")
+        XCTAssertEqual(TrayPresentation.make(automation: usb, result: ResultState(good: true, level: .all)).tint, "#123456")
+        var badge = Automation(kind: .notifications); badge.badgeCounter = true
+        let counter = TrayPresentation.make(automation: badge, result: ResultState(text: "0", summary: "clear"))
+        XCTAssertNil(counter.icon); XCTAssertEqual(counter.title, "0")
+        let script = Automation(kind: .script)
+        let textOnly = TrayPresentation.make(automation: script, result: ResultState(text: "OK", good: true))
+        XCTAssertNil(textOnly.icon); XCTAssertNil(textOnly.tint); XCTAssertEqual(textOnly.title, "OK")
+        let failure = TrayPresentation.make(automation: script, result: ResultState(icon: "circle-x", color: "#FF3B30"))
+        XCTAssertEqual(failure.icon, "circle-x"); XCTAssertEqual(failure.tint, "#FF3B30")
+    }
+    func testScriptMonitorDistinguishesInvalidOutputAndExecutionFailure() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let file = dir.appendingPathComponent("test.sh")
+        var automation = Automation(kind: .script); automation.scriptPath = file.path
+        try "echo not-json".write(to: file, atomically: true, encoding: .utf8)
+        let invalid = await Monitor.check(automation)
+        XCTAssertEqual(invalid.icon, "circle-alert"); XCTAssertEqual(invalid.color, "#FF9500")
+        try "exit 3".write(to: file, atomically: true, encoding: .utf8)
+        let failure = await Monitor.check(automation)
+        XCTAssertEqual(failure.icon, "circle-x"); XCTAssertEqual(failure.color, "#FF3B30")
+        try #"printf '%s' '{"text":"OK"}'"#.write(to: file, atomically: true, encoding: .utf8)
+        let success = await Monitor.check(automation)
+        XCTAssertEqual(success.text, "OK"); XCTAssertNil(success.icon)
+    }
+
 }

@@ -57,6 +57,8 @@ func normalizeScriptColor(_ color: String) -> String? {
     guard components.count == 3 else { return nil }
     return String(format: "#%02X%02X%02X", components[0], components[1], components[2])
 }
+enum StatusLevel { case none, partial, all }
+struct DeviceCheck: Identifiable { let id: String; let name: String; let connected: Bool }
 struct ResultState {
     var text = ""
     var detail = "Waiting for first check"
@@ -65,6 +67,9 @@ struct ResultState {
     var color: String? = nil
     var pingMilliseconds: Double? = nil
     var siteChecks: [SiteCheck] = []
+    var deviceChecks: [DeviceCheck] = []
+    var level: StatusLevel = .none
+    var summary: String? = nil
 }
 
 struct USBDevice: Codable, Identifiable, Equatable {
@@ -106,5 +111,23 @@ struct History {
         let samples = sites[url, default: []].filter { $0.time >= now.addingTimeInterval(-86400) }
         guard !samples.isEmpty else { return nil }
         return 100 * Double(samples.filter(\.ok).count) / Double(samples.count)
+    }
+}
+
+struct TrayPresentation {
+    let icon: String?
+    let title: String
+    let tint: String?
+    static func make(automation: Automation, result: ResultState) -> TrayPresentation {
+        if automation.kind == .script {
+            let name = result.icon.flatMap { Lucide.image($0) == nil ? nil : $0 }
+            return TrayPresentation(icon: name, title: result.text, tint: result.color)
+        }
+        if automation.kind == .notifications && automation.badgeCounter && result.summary != nil {
+            return TrayPresentation(icon: nil, title: result.text, tint: nil)
+        }
+        let tint: String
+        switch result.level { case .all: tint = automation.color; case .partial: tint = "#FF9500"; case .none: tint = automation.offColor }
+        return TrayPresentation(icon: automation.icon, title: result.text, tint: tint)
     }
 }

@@ -23,7 +23,6 @@ import AppKit
         do { try JSONEncoder.pretty.encode(automations).write(to: file, options: .atomic); message = "" } catch { message = "Could not save: \(error.localizedDescription)" }
         refresh()
     }
-    func add(_ kind: Kind) { let a = Automation(kind: kind); automations.append(a); selected = a.id; save() }
     func delete(_ id: UUID) { automations.removeAll { $0.id == id }; selected = automations.first?.id; save() }
     func refresh() {
         tasks.values.forEach { $0.cancel() }; tasks.removeAll()
@@ -31,7 +30,7 @@ import AppKit
         for item in items.values { NSStatusBar.system.removeStatusItem(item) }; items.removeAll()
         for a in automations where a.enabled {
             let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength); items[a.id] = item
-            if a.kind == .ping || a.kind == .sites {
+            if a.kind == .ping || a.kind == .sites || a.kind == .usb {
                 let handler = StatusPopoverHandler(store: self, id: a.id)
                 popoverHandlers[a.id] = handler
                 item.button?.target = handler; item.button?.action = #selector(StatusPopoverHandler.toggle(_:))
@@ -52,12 +51,13 @@ import AppKit
     }
     func update(_ a: Automation, _ result: ResultState) {
         guard let item = items[a.id], let button = item.button else { return }
-        let symbol = Lucide.image(result.icon ?? a.icon) ?? Lucide.image(a.kind.symbol)
+        let presentation = TrayPresentation.make(automation: a, result: result)
+        let symbol = presentation.icon.flatMap { Lucide.image($0) }
         symbol?.isTemplate = true
         button.image = symbol
-        button.contentTintColor = NSColor(hex: result.color ?? (result.good ? a.color : a.offColor))
-        button.title = result.text.isEmpty ? "" : " " + result.text
-        guard a.kind != .ping && a.kind != .sites else { return }
+        button.contentTintColor = presentation.tint.map { NSColor(hex: $0) }
+        button.title = presentation.title.isEmpty ? "" : (symbol == nil ? presentation.title : " " + presentation.title)
+        guard a.kind != .ping && a.kind != .sites && a.kind != .usb else { return }
         let menu = NSMenu(); let title = NSMenuItem(title: a.name, action: nil, keyEquivalent: ""); title.isEnabled = false; menu.addItem(title)
         for line in result.detail.components(separatedBy: .newlines) { let row = NSMenuItem(title: line, action: nil, keyEquivalent: ""); row.isEnabled = false; menu.addItem(row) }
         menu.addItem(.separator()); let open = NSMenuItem(title: "Open HyperTray", action: #selector(AppDelegate.showWindow), keyEquivalent: ""); open.target = NSApp.delegate; menu.addItem(open)

@@ -13,21 +13,28 @@ private let palette = ["#FF3B30", "#FF9500", "#FFCC00", "#34C759", "#00C7BE", "#
 struct MainView: View {
     @EnvironmentObject var store: Store
     @State private var openAI = false
+    @State private var creation: Automation?
     var body: some View {
         HStack(spacing: 0) {
             sidebar.frame(width: 200)
             Divider()
             VStack(spacing: 0) {
-                if let id = store.selected, let index = store.automations.firstIndex(where: { $0.id == id }) {
-                    EditorView(automation: $store.automations[index], result: store.results[id], openAI: $openAI, save: store.save, back: { store.selected = nil }, delete: { store.delete(id) }).id(id)
-                } else { HomeView(create: { store.add($0) }, createWithAI: { openAI = true; store.add(.script) }) }
+                if let draft = Binding($creation) {
+                    EditorView(automation: draft, result: nil, openAI: $openAI, isNew: true, save: {
+                        guard let automation = creation else { return }
+                        store.automations.append(automation); creation = nil; store.selected = automation.id; store.save()
+                    }, back: { creation = nil }, delete: { creation = nil }).id(draft.wrappedValue.id)
+                } else if let id = store.selected, let index = store.automations.firstIndex(where: { $0.id == id }) {
+                    EditorView(automation: $store.automations[index], result: store.results[id], openAI: $openAI, isNew: false, save: store.save, back: { store.selected = nil }, delete: { store.delete(id) }).id(id)
+                } else { HomeView(create: { beginCreation($0) }, createWithAI: { beginCreation(.script); openAI = true }) }
             }.frame(maxWidth: .infinity, maxHeight: .infinity)
         }.background(pageColor)
         .overlay(alignment: .bottom) { if !store.message.isEmpty { Text(store.message).foregroundStyle(.red).padding().background(.regularMaterial) } }
     }
+    private func beginCreation(_ kind: Kind) { store.selected = nil; creation = Automation(kind: kind) }
     private var sidebar: some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack { Text("HyperTray").font(.headline); Spacer(); Button { store.selected = nil } label: { Glyph(name: "plus", size: 16) }.buttonStyle(.borderless).help("New automation") }.padding(16)
+            HStack { Text("HyperTray").font(.headline); Spacer(); Button { creation = nil; store.selected = nil } label: { Glyph(name: "plus", size: 16) }.buttonStyle(.borderless).help("New automation") }.padding(16)
             Divider()
             if store.automations.isEmpty {
                 VStack(alignment: .leading, spacing: 4) { Text("No automations").font(.callout.weight(.medium)); Text("Create one to drive a menu-bar icon.").font(.caption).foregroundStyle(.secondary) }.padding(16)
@@ -35,12 +42,12 @@ struct MainView: View {
             ScrollView {
                 VStack(spacing: 3) {
                     ForEach(store.automations) { a in
-                        Button { store.selected = a.id } label: {
+                        Button { creation = nil; store.selected = a.id } label: {
                             HStack(alignment: .top, spacing: 10) {
                                 Glyph(name: a.kind == .script ? (store.results[a.id]?.icon ?? "terminal") : a.icon, size: 16).foregroundColor(Color(nsColor: NSColor(hex: a.color))).padding(.top, 3)
                                 VStack(alignment: .leading, spacing: 3) {
                                     HStack(spacing: 5) { Text(a.name).lineLimit(1); Text(a.kind.shortLabel).foregroundStyle(.tertiary).font(.caption); if !a.enabled { Text("Paused").font(.caption2).padding(.horizontal, 6).padding(.vertical, 2).background(.quaternary, in: Capsule()) } }
-                                    Text(a.enabled ? (store.results[a.id]?.detail.components(separatedBy: "\n").first ?? "Waiting") : "Paused").font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                                    Text(a.enabled ? (store.results[a.id]?.summary ?? store.results[a.id]?.detail.components(separatedBy: "\n").first ?? "Waiting") : "Paused").font(.caption).foregroundStyle(.secondary).lineLimit(1)
                                 }; Spacer(minLength: 0)
                             }.frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 10).padding(.vertical, 9)
                                 .background(store.selected == a.id ? Color.primary.opacity(0.12) : .clear, in: RoundedRectangle(cornerRadius: 8))
@@ -49,7 +56,7 @@ struct MainView: View {
                 }.padding(10)
             }
             Spacer(minLength: 0)
-            Button { store.selected = nil } label: { HStack { Glyph(name: "plus", size: 15); Text("New Automation"); Spacer() }.padding(10).contentShape(Rectangle()) }.buttonStyle(.plain).padding(10)
+            Button { creation = nil; store.selected = nil } label: { HStack { Glyph(name: "plus", size: 15); Text("New Automation"); Spacer() }.padding(10).contentShape(Rectangle()) }.buttonStyle(.plain).padding(10)
         }.background(panelColor)
     }
 }
@@ -95,6 +102,7 @@ struct EditorView: View {
     @Binding var automation: Automation
     let result: ResultState?
     @Binding var openAI: Bool
+    let isNew: Bool
     let save: () -> Void
     let back: () -> Void
     let delete: () -> Void
@@ -104,14 +112,14 @@ struct EditorView: View {
     @State private var confirmDelete = false
     @State private var availableUSB: [USBDevice] = []
     @State private var usbError = ""
-    init(automation: Binding<Automation>, result: ResultState?, openAI: Binding<Bool>, save: @escaping () -> Void, back: @escaping () -> Void, delete: @escaping () -> Void) {
-        _automation = automation; self.result = result; _openAI = openAI; self.save = save; self.back = back; self.delete = delete; _draft = State(initialValue: automation.wrappedValue)
+    init(automation: Binding<Automation>, result: ResultState?, openAI: Binding<Bool>, isNew: Bool, save: @escaping () -> Void, back: @escaping () -> Void, delete: @escaping () -> Void) {
+        _automation = automation; self.result = result; _openAI = openAI; self.isNew = isNew; self.save = save; self.back = back; self.delete = delete; _draft = State(initialValue: automation.wrappedValue)
     }
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 14) {
                 Button(action: back) { Glyph(name: "chevron-left", size: 18).padding(7) }.buttonStyle(.bordered).clipShape(Circle()).help("Automations")
-                Text("Edit Automation").font(.title3.weight(.semibold)); Spacer()
+                Text(isNew ? "New Automation" : "Edit Automation").font(.title3.weight(.semibold)); Spacer()
                 Text("Enabled").foregroundStyle(.secondary); Toggle("Enabled", isOn: $draft.enabled).labelsHidden().toggleStyle(.switch).controlSize(.small)
                 Button("Save") { automation = draft; save() }.buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
             }.padding(.horizontal, 20).padding(.vertical, 12)
@@ -119,11 +127,11 @@ struct EditorView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 30) {
                     HStack(spacing: 25) {
-                        Glyph(name: draft.icon, size: 78).foregroundColor(Color(nsColor: NSColor(hex: draft.enabled && (result?.good ?? false) ? draft.color : draft.offColor))).frame(width: 90, height: 90)
+                        Glyph(name: draft.icon, size: 78).foregroundColor(Color(nsColor: NSColor(hex: draft.enabled ? ((result?.level == .partial) ? "#FF9500" : ((result?.good ?? false) ? draft.color : draft.offColor)) : draft.offColor))).frame(width: 90, height: 90)
                         VStack(alignment: .leading, spacing: 7) {
                             HStack { Glyph(name: draft.kind.symbol, size: 15); Text(draft.kind.shortLabel) }.font(.caption).foregroundStyle(.secondary)
                             Text(draft.name).font(.title2.bold())
-                            Text(draft.enabled ? (result?.detail.components(separatedBy: "\n").first ?? "Waiting") : "Paused").font(.caption.weight(.semibold)).foregroundStyle((result?.good ?? false) ? Color.green : Color.secondary).padding(.horizontal, 8).padding(.vertical, 4).background(.primary.opacity(0.07), in: Capsule())
+                            Text(draft.enabled ? (result?.summary ?? result?.detail.components(separatedBy: "\n").first ?? "Waiting") : "Paused").font(.caption.weight(.semibold)).foregroundStyle((result?.good ?? false) ? Color.green : Color.secondary).padding(.horizontal, 8).padding(.vertical, 4).background(.primary.opacity(0.07), in: Capsule())
                         }
                     }
                     section("General") {
@@ -134,8 +142,10 @@ struct EditorView: View {
                         settingRow("Off color", subtitle: "Shown for the unfilled portion.") { ColorSwatches(value: $draft.offColor, label: "Off color") }
                     }
                     configuration
-                    section("Danger Zone") {
-                        HStack { VStack(alignment: .leading, spacing: 4) { Text("Delete this automation"); Text("Removes its menu-bar icon and configuration.").font(.caption).foregroundStyle(.secondary) }; Spacer(); Button("Delete", role: .destructive) { confirmDelete = true } }
+                    if !isNew {
+                        section("Danger Zone") {
+                            HStack { VStack(alignment: .leading, spacing: 4) { Text("Delete this automation"); Text("Removes its menu-bar icon and configuration.").font(.caption).foregroundStyle(.secondary) }; Spacer(); Button("Delete", role: .destructive) { confirmDelete = true } }
+                        }
                     }
                 }.frame(maxWidth: 630, alignment: .leading).padding(32).frame(maxWidth: .infinity)
             }

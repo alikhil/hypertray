@@ -20,6 +20,12 @@ struct StatusPopover: View {
                         metric("Max", values.max())
                     }
                     Text("Last 15 minutes · gaps indicate missed replies").font(.caption2).foregroundStyle(.secondary)
+                } else if automation.kind == .usb {
+                    let checks = store.results[id]?.deviceChecks ?? []
+                    Text(store.results[id]?.summary ?? store.results[id]?.detail ?? "No devices selected").font(.caption).foregroundStyle(.secondary)
+                    ForEach(checks) { device in
+                        HStack { Circle().fill(device.connected ? .green : .gray).frame(width: 8, height: 8); Text(device.name).lineLimit(1); Spacer(); Text(device.connected ? "Connected" : "Disconnected").foregroundStyle(.secondary) }.font(.callout)
+                    }
                 } else {
                     let checks = store.results[id]?.siteChecks ?? []
                     Text(checks.isEmpty ? (store.results[id]?.detail ?? "No sites added") : "\(checks.filter(\.ok).count)/\(checks.count) up · last 24h")

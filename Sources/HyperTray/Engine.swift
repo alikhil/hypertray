@@ -36,17 +36,25 @@ enum Monitor {
         do {
             switch a.kind {
             case .script:
-                guard !a.scriptPath.isEmpty else { throw error("Choose a script file.") }
-                let result = try runProcess("/bin/bash", [a.scriptPath], allowNonzeroWithOutput: true)
-                let output = try ScriptOutput.parse(Data(result.utf8))
-                return ResultState(text: output.text ?? "", detail: result.trimmingCharacters(in: .whitespacesAndNewlines), good: true, icon: output.icon, color: output.iconColor)
+                guard !a.scriptPath.isEmpty else { return ResultState(detail: "Set a script path to start", summary: "No script selected") }
+                let result: String
+                do { result = try runProcess("/bin/bash", [a.scriptPath], allowNonzeroWithOutput: true) }
+                catch { return ResultState(detail: error.localizedDescription, icon: "circle-x", color: "#FF3B30", summary: error.localizedDescription) }
+                do {
+                    let output = try ScriptOutput.parse(Data(result.utf8))
+                    let summary = output.text.map { "Output: \($0)" } ?? "Ran successfully"
+                    return ResultState(text: output.text ?? "", detail: summary, good: true, icon: output.icon, color: output.iconColor, level: .all, summary: summary)
+                } catch {
+                    let summary = "Invalid output — \(error.localizedDescription)"
+                    return ResultState(detail: summary, icon: "circle-alert", color: "#FF9500", level: .partial, summary: summary)
+                }
             case .ping:
                 let host = a.host.trimmingCharacters(in: .whitespacesAndNewlines)
                 guard !host.isEmpty, host.range(of: "^[A-Za-z0-9.:_-]{1,253}$", options: .regularExpression) != nil, !host.hasPrefix("-") else { throw error("Enter a valid host name or IP address.") }
                 let output = try runProcess("/sbin/ping", ["-c", "1", "-W", "2000", host], timeout: 4)
                 let pattern = try NSRegularExpression(pattern: "time[=<]([0-9.]+)\\s*ms")
                 guard let match = pattern.firstMatch(in: output, range: NSRange(output.startIndex..., in: output)), let range = Range(match.range(at: 1), in: output), let ms = Double(output[range]) else { throw error("Host did not respond.") }
-                return ResultState(text: a.thresholdMode ? "" : String(format: "%.0f ms", ms), detail: String(format: "%@ · %.1f ms", host, ms), good: !a.thresholdMode || ms <= a.threshold, pingMilliseconds: ms)
+                return ResultState(text: a.thresholdMode ? "" : String(format: "%.0f ms", ms), detail: String(format: "%@ · %.1f ms", host, ms), good: !a.thresholdMode || ms <= a.threshold, pingMilliseconds: ms, level: (!a.thresholdMode || ms <= a.threshold) ? .all : .none)
             case .sites:
                 var seen = Set<String>()
                 let entries = a.sites.components(separatedBy: .newlines).map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty && seen.insert($0).inserted }.prefix(6)
@@ -57,21 +65,23 @@ enum Monitor {
                     guard let url = URL(string: value), ["http", "https"].contains(url.scheme?.lowercased() ?? ""), url.host != nil else { details.append("\(entry): invalid URL"); checks.append(SiteCheck(url: entry, ok: false)); continue }
                     do { var request = URLRequest(url: url); request.timeoutInterval = 5; let (_, response) = try await URLSession.shared.data(for: request); let code = (response as? HTTPURLResponse)?.statusCode ?? 0; let ok = (200..<400).contains(code); if ok { up += 1 }; details.append("\(entry): \(code)"); checks.append(SiteCheck(url: entry, ok: ok)) } catch { details.append("\(entry): unavailable"); checks.append(SiteCheck(url: entry, ok: false)) }
                 }
-                return ResultState(text: "\(up)/\(entries.count)", detail: details.joined(separator: "\n"), good: up == entries.count, siteChecks: checks)
+                return ResultState(detail: details.joined(separator: "\n"), good: up == entries.count, siteChecks: checks, level: up == 0 ? .none : (up == entries.count ? .all : .partial), summary: "\(up)/\(entries.count) up")
             case .usb:
                 let available = try USBScanner.scan()
                 let selected = a.selectedDevices ?? []
                 if !selected.isEmpty {
                     let connected = Set(available.map(\.id))
                     let count = selected.filter { connected.contains($0.id) }.count
-                    return ResultState(text: "\(count)/\(selected.count)", detail: selected.map { "\($0.name): \(connected.contains($0.id) ? "connected" : "not found")" }.joined(separator: "\n"), good: count == selected.count)
+                    let checks = selected.map { DeviceCheck(id: $0.id, name: $0.name, connected: connected.contains($0.id)) }
+                    return ResultState(detail: checks.map { "\($0.name): \($0.connected ? "connected" : "not found")" }.joined(separator: "\n"), good: count == selected.count, deviceChecks: checks, level: count == 0 ? .none : (count == selected.count ? .all : .partial), summary: "\(count)/\(selected.count) connected")
                 }
                 // Preserve configurations from releases that stored names only.
                 let names = a.devices.components(separatedBy: .newlines).map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
                 guard !names.isEmpty else { throw error("Select at least one USB device.") }
                 let connected = Set(available.map { $0.name.lowercased() })
                 let count = names.filter { connected.contains($0.lowercased()) }.count
-                return ResultState(text: "\(count)/\(names.count)", detail: names.map { "\($0): \(connected.contains($0.lowercased()) ? "connected" : "not found")" }.joined(separator: "\n"), good: count == names.count)
+                let checks = names.map { DeviceCheck(id: $0, name: $0, connected: connected.contains($0.lowercased())) }
+                return ResultState(detail: checks.map { "\($0.name): \($0.connected ? "connected" : "not found")" }.joined(separator: "\n"), good: count == names.count, deviceChecks: checks, level: count == 0 ? .none : (count == names.count ? .all : .partial), summary: "\(count)/\(names.count) connected")
             case .notifications:
                 guard AXIsProcessTrusted() else { throw error("Enable Accessibility access in System Settings to read Dock badges.") }
                 guard !a.appName.isEmpty else { throw error("Enter a Dock app name.") }
@@ -94,9 +104,11 @@ enum Monitor {
                 let output = try runProcess("/usr/bin/osascript", ["-e", script])
                 guard let row = output.components(separatedBy: .newlines).first(where: { $0.components(separatedBy: "\t").first?.caseInsensitiveCompare(a.appName) == .orderedSame }) else { throw error("App not found in the Dock.") }
                 let badge = row.components(separatedBy: "\t").dropFirst().first ?? ""
-                return ResultState(text: a.badgeCounter ? badge : "", detail: badge.isEmpty ? "No badge" : "Badge: \(badge)", good: !badge.isEmpty)
+                let lit = !badge.isEmpty && badge != "0"
+                let summary = lit ? "\(a.appName): \(badge)" : "\(a.appName): clear"
+                return ResultState(text: a.badgeCounter ? (lit ? badge : "0") : "", detail: summary, good: lit, level: lit ? .all : .none, summary: summary)
             }
-        } catch { return ResultState(detail: error.localizedDescription) }
+        } catch { return ResultState(text: a.kind == .ping && !a.thresholdMode ? "—" : "", detail: error.localizedDescription) }
     }
     static func error(_ message: String) -> NSError { NSError(domain: "HyperTray", code: 1, userInfo: [NSLocalizedDescriptionKey: message]) }
 }
