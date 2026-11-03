@@ -52,8 +52,8 @@ import AppKit
     }
     func update(_ a: Automation, _ result: ResultState) {
         guard let item = items[a.id], let button = item.button else { return }
-        let symbol = result.icon.flatMap { NSImage(systemSymbolName: $0, accessibilityDescription: nil) } ?? NSImage(systemSymbolName: a.icon, accessibilityDescription: nil) ?? NSImage(systemSymbolName: a.kind.symbol, accessibilityDescription: nil)
-        symbol?.isTemplate = false
+        let symbol = Lucide.image(result.icon ?? a.icon) ?? Lucide.image(a.kind.symbol)
+        symbol?.isTemplate = true
         button.image = symbol
         button.contentTintColor = NSColor(hex: result.color ?? (result.good ? a.color : a.offColor))
         button.title = result.text.isEmpty ? "" : " " + result.text

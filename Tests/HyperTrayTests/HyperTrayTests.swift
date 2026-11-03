@@ -6,7 +6,7 @@ final class HyperTrayTests: XCTestCase {
         let output = try ScriptOutput.parse(Data(##"{"text":" 123456789012 ","icon":"globe","icon_color":"#abcdef"}"##.utf8))
         XCTAssertEqual(output.text, "1234567890")
         XCTAssertEqual(output.icon, "globe")
-        XCTAssertEqual(output.iconColor, "#abcdef")
+        XCTAssertEqual(output.iconColor, "#ABCDEF")
     }
     func testScriptOutputRejectsEmptyAndWrongTypes() {
         XCTAssertThrowsError(try ScriptOutput.parse(Data(#"{"text":"  "}"#.utf8)))
@@ -68,6 +68,21 @@ final class HyperTrayTests: XCTestCase {
         XCTAssertEqual(history.availability(url: "a", at: now), 50)
         XCTAssertEqual(history.availability(url: "b", at: now), 100)
         XCTAssertNil(history.availability(url: "missing", at: now))
+    }
+
+    func testBundledLucideLibraryIncludesOriginalNamesAndAliases() throws {
+        XCTAssertGreaterThan(Lucide.names.count, 1800)
+        XCTAssertNotNil(Lucide.image("webcam"))
+        XCTAssertNotNil(Lucide.image("alarm-check"))
+        XCTAssertNotNil(Lucide.image("bitcoin"))
+        XCTAssertEqual(Lucide.canonical("cable.connector"), "usb")
+    }
+
+    func testOriginalScriptColorFormats() {
+        XCTAssertEqual(normalizeScriptColor("#abc"), "#AABBCC")
+        XCTAssertEqual(normalizeScriptColor("rgb(10, 20, 300)"), "#0A14FF")
+        XCTAssertEqual(normalizeScriptColor("1,2,3"), "#010203")
+        XCTAssertNil(normalizeScriptColor("not-a-color"))
     }
 
 }

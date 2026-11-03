@@ -2,94 +2,227 @@ import SwiftUI
 import AppKit
 import ApplicationServices
 
+private let pageColor = Color(nsColor: NSColor(name: nil) { appearance in
+    appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? NSColor(srgbRed: 0.06, green: 0.06, blue: 0.06, alpha: 1) : NSColor(srgbRed: 0.98, green: 0.98, blue: 0.98, alpha: 1)
+})
+private let panelColor = Color(nsColor: NSColor(name: nil) { appearance in
+    appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? NSColor(srgbRed: 0.09, green: 0.09, blue: 0.09, alpha: 1) : .white
+})
+private let palette = ["#FF3B30", "#FF9500", "#FFCC00", "#34C759", "#00C7BE", "#30B0C7", "#32ADE6", "#007AFF", "#5856D6", "#AF52DE", "#FF2D55", "#A2845E", "#8E8E93"]
+
 struct MainView: View {
     @EnvironmentObject var store: Store
+    @State private var openAI = false
     var body: some View {
-        NavigationSplitView {
-            VStack {
-                List(selection: $store.selected) {
+        HStack(spacing: 0) {
+            sidebar.frame(width: 200)
+            Divider()
+            VStack(spacing: 0) {
+                if let id = store.selected, let index = store.automations.firstIndex(where: { $0.id == id }) {
+                    EditorView(automation: $store.automations[index], result: store.results[id], openAI: $openAI, save: store.save, back: { store.selected = nil }, delete: { store.delete(id) }).id(id)
+                } else { HomeView(create: { store.add($0) }, createWithAI: { openAI = true; store.add(.script) }) }
+            }.frame(maxWidth: .infinity, maxHeight: .infinity)
+        }.background(pageColor)
+        .overlay(alignment: .bottom) { if !store.message.isEmpty { Text(store.message).foregroundStyle(.red).padding().background(.regularMaterial) } }
+    }
+    private var sidebar: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack { Text("HyperTray").font(.headline); Spacer(); Button { store.selected = nil } label: { Glyph(name: "plus", size: 16) }.buttonStyle(.borderless).help("New automation") }.padding(16)
+            Divider()
+            if store.automations.isEmpty {
+                VStack(alignment: .leading, spacing: 4) { Text("No automations").font(.callout.weight(.medium)); Text("Create one to drive a menu-bar icon.").font(.caption).foregroundStyle(.secondary) }.padding(16)
+            }
+            ScrollView {
+                VStack(spacing: 3) {
                     ForEach(store.automations) { a in
-                        HStack { Image(systemName: a.icon).frame(width: 22); VStack(alignment: .leading) { Text(a.name); Text(a.enabled ? (store.results[a.id]?.detail.components(separatedBy: "\n").first ?? "Waiting") : "Paused").font(.caption).foregroundStyle(.secondary).lineLimit(1) } }.tag(a.id)
+                        Button { store.selected = a.id } label: {
+                            HStack(alignment: .top, spacing: 10) {
+                                Glyph(name: a.kind == .script ? (store.results[a.id]?.icon ?? "terminal") : a.icon, size: 16).foregroundColor(Color(nsColor: NSColor(hex: a.color))).padding(.top, 3)
+                                VStack(alignment: .leading, spacing: 3) {
+                                    HStack(spacing: 5) { Text(a.name).lineLimit(1); Text(a.kind.shortLabel).foregroundStyle(.tertiary).font(.caption); if !a.enabled { Text("Paused").font(.caption2).padding(.horizontal, 6).padding(.vertical, 2).background(.quaternary, in: Capsule()) } }
+                                    Text(a.enabled ? (store.results[a.id]?.detail.components(separatedBy: "\n").first ?? "Waiting") : "Paused").font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                                }; Spacer(minLength: 0)
+                            }.frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 10).padding(.vertical, 9)
+                                .background(store.selected == a.id ? Color.primary.opacity(0.12) : .clear, in: RoundedRectangle(cornerRadius: 8))
+                        }.buttonStyle(.plain)
+                    }
+                }.padding(10)
+            }
+            Spacer(minLength: 0)
+            Button { store.selected = nil } label: { HStack { Glyph(name: "plus", size: 15); Text("New Automation"); Spacer() }.padding(10).contentShape(Rectangle()) }.buttonStyle(.plain).padding(10)
+        }.background(panelColor)
+    }
+}
+extension Kind {
+    var shortLabel: String { switch self { case .usb: return "USB"; case .ping: return "Ping"; case .sites: return "Uptime"; case .script: return "Script"; case .notifications: return "Notifications" } }
+    var cardTitle: String { switch self { case .usb: return "USB Device Monitor"; case .ping: return "Ping / Latency"; case .sites: return "Uptime Monitor"; case .script: return "Custom Script"; case .notifications: return "Notifications" } }
+    var description: String { switch self { case .usb: return "Show connected USB devices in your menu bar."; case .ping: return "Monitor a host or service latency. See results at a glance."; case .sites: return "Check if a website or service is up. See results at a glance."; case .script: return "Run your own script and display its JSON output."; case .notifications: return "Mirror an app’s Dock badge in your menu bar." } }
+    var tint: Color { switch self { case .usb: return .green; case .ping: return .cyan; case .sites: return .purple; case .script: return .orange; case .notifications: return .pink } }
+}
+struct HomeView: View {
+    var create: (Kind) -> Void
+    var createWithAI: () -> Void
+    var body: some View {
+        ScrollView {
+            VStack(spacing: 30) {
+                VStack(spacing: 8) {
+                    Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 64, height: 64)
+                    Text("Create a new automation").font(.system(size: 25, weight: .bold))
+                    Text("A tray automation drives a menu-bar icon from live system status. Choose a type to get started.").foregroundStyle(.secondary).multilineTextAlignment(.center)
+                }
+                LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 12) {
+                    ForEach([Kind.usb, .ping, .sites, .script], id: \.self) { kind in
+                        VStack(alignment: .leading, spacing: 12) {
+                            Button { create(kind) } label: {
+                                VStack(alignment: .leading, spacing: 14) {
+                                    HStack { Glyph(name: kind.symbol, size: 20).foregroundStyle(kind.tint).frame(width: 40, height: 40).background(kind.tint.opacity(0.18), in: RoundedRectangle(cornerRadius: 9)); Spacer(); Glyph(name: "chevron-right", size: 16).foregroundStyle(.tertiary) }
+                                    VStack(alignment: .leading, spacing: 3) { Text(kind.cardTitle).font(.headline); Text(kind.description).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
+                                }.frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
+                            }.buttonStyle(.plain)
+                            if kind == .script {
+                                Button(action: createWithAI) { HStack { Glyph(name: "sparkles", size: 16); Text("Let AI create one for you").font(.callout.weight(.semibold)); Spacer() }.foregroundStyle(.purple).padding(10).background(Color.purple.opacity(0.12), in: RoundedRectangle(cornerRadius: 8)) }.buttonStyle(.plain)
+                            }
+                            Spacer(minLength: 0)
+                        }.padding(16).frame(maxWidth: .infinity, minHeight: 145, alignment: .topLeading).background(panelColor, in: RoundedRectangle(cornerRadius: 12)).overlay(RoundedRectangle(cornerRadius: 12).stroke(.primary.opacity(0.12)))
                     }
                 }
-                Menu { ForEach(Kind.allCases) { kind in Button(kind.label, systemImage: kind.symbol) { store.add(kind) } } } label: { Label("New Automation", systemImage: "plus") }.padding()
-            }.navigationSplitViewColumnWidth(min: 200, ideal: 240)
-        } detail: {
-            if let id = store.selected, let index = store.automations.firstIndex(where: { $0.id == id }) {
-                EditorView(automation: $store.automations[index], result: store.results[id], save: store.save, delete: { store.delete(id) }).id(id)
-            } else {
-                VStack(spacing: 16) { Image(systemName: "sparkles.rectangle.stack").font(.system(size: 48)).foregroundStyle(.tint); Text("Create a new automation").font(.largeTitle.bold()); Text("Choose a signal to put in your menu bar.").foregroundStyle(.secondary); HStack { ForEach(Kind.allCases) { kind in Button(kind.label) { store.add(kind) } } } }.padding()
-            }
-        }.overlay(alignment: .bottom) { if !store.message.isEmpty { Text(store.message).foregroundStyle(.red).padding().background(.regularMaterial) } }
+                Button("Notifications automation") { create(.notifications) }.buttonStyle(.link).font(.caption)
+            }.frame(maxWidth: 672).padding(.horizontal, 32).padding(.vertical, 48).frame(maxWidth: .infinity)
+        }
     }
 }
 struct EditorView: View {
     @Binding var automation: Automation
-    var result: ResultState?
-    var save: () -> Void
-    var delete: () -> Void
+    let result: ResultState?
+    @Binding var openAI: Bool
+    let save: () -> Void
+    let back: () -> Void
+    let delete: () -> Void
+    @State private var draft: Automation
     @State private var showAI = false
+    @State private var showIcons = false
     @State private var confirmDelete = false
     @State private var availableUSB: [USBDevice] = []
     @State private var usbError = ""
+    init(automation: Binding<Automation>, result: ResultState?, openAI: Binding<Bool>, save: @escaping () -> Void, back: @escaping () -> Void, delete: @escaping () -> Void) {
+        _automation = automation; self.result = result; _openAI = openAI; self.save = save; self.back = back; self.delete = delete; _draft = State(initialValue: automation.wrappedValue)
+    }
     var body: some View {
-        Form {
-            Section { Text(automation.kind.label).font(.title.bold()); Text(result?.detail ?? "Waiting for first check").foregroundStyle(.secondary).textSelection(.enabled) }
-            Section("Appearance") {
-                TextField("Name", text: $automation.name)
-                TextField("SF Symbol name", text: $automation.icon)
-                TextField("On color (#RRGGBB)", text: $automation.color)
-                TextField("Off color (#RRGGBB)", text: $automation.offColor)
-                Toggle("Enabled", isOn: $automation.enabled)
-                TextField("Refresh interval (seconds)", value: $automation.interval, format: .number)
-            }
-            Section("Configuration") {
-                switch automation.kind {
-                case .ping:
-                    TextField("Host", text: $automation.host); Toggle("Show threshold state", isOn: $automation.thresholdMode)
-                    if automation.thresholdMode { TextField("Threshold (ms)", value: $automation.threshold, format: .number) }
-                case .sites:
-                    Text("URLs, one per line (up to six)"); TextEditor(text: $automation.sites).frame(height: 90).border(.quaternary)
-                case .usb:
-                    HStack { Text("Monitored devices"); Spacer(); Button("Scan USB Devices") { scanUSB() } }
-                    if !usbError.isEmpty { Text(usbError).foregroundStyle(.red) }
-                    if !(automation.devices.isEmpty) && (automation.selectedDevices ?? []).isEmpty {
-                        Text("Previously configured names: \(automation.devices). Select devices below to use stable identifiers.").font(.caption).foregroundStyle(.secondary)
+        VStack(spacing: 0) {
+            HStack(spacing: 14) {
+                Button(action: back) { Glyph(name: "chevron-left", size: 18).padding(7) }.buttonStyle(.bordered).clipShape(Circle()).help("Automations")
+                Text("Edit Automation").font(.title3.weight(.semibold)); Spacer()
+                Text("Enabled").foregroundStyle(.secondary); Toggle("Enabled", isOn: $draft.enabled).labelsHidden().toggleStyle(.switch).controlSize(.small)
+                Button("Save") { automation = draft; save() }.buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
+            }.padding(.horizontal, 20).padding(.vertical, 12)
+            Divider()
+            ScrollView {
+                VStack(alignment: .leading, spacing: 30) {
+                    HStack(spacing: 25) {
+                        Glyph(name: draft.icon, size: 78).foregroundColor(Color(nsColor: NSColor(hex: draft.enabled && (result?.good ?? false) ? draft.color : draft.offColor))).frame(width: 90, height: 90)
+                        VStack(alignment: .leading, spacing: 7) {
+                            HStack { Glyph(name: draft.kind.symbol, size: 15); Text(draft.kind.shortLabel) }.font(.caption).foregroundStyle(.secondary)
+                            Text(draft.name).font(.title2.bold())
+                            Text(draft.enabled ? (result?.detail.components(separatedBy: "\n").first ?? "Waiting") : "Paused").font(.caption.weight(.semibold)).foregroundStyle((result?.good ?? false) ? Color.green : Color.secondary).padding(.horizontal, 8).padding(.vertical, 4).background(.primary.opacity(0.07), in: Capsule())
+                        }
                     }
+                    section("General") {
+                        settingRow("Name") { TextField("Name", text: $draft.name).textFieldStyle(.roundedBorder).frame(maxWidth: 220) }
+                        Divider()
+                        settingRow("Icon", subtitle: "Glyph shown in the menu bar.") { Button { showIcons = true } label: { HStack { Glyph(name: draft.icon, size: 17); Text("Choose icon…") } }.buttonStyle(.borderless) }
+                        settingRow("On color", subtitle: "Fills the icon as the status becomes active.") { ColorSwatches(value: $draft.color, label: "On color") }
+                        settingRow("Off color", subtitle: "Shown for the unfilled portion.") { ColorSwatches(value: $draft.offColor, label: "Off color") }
+                    }
+                    configuration
+                    section("Danger Zone") {
+                        HStack { VStack(alignment: .leading, spacing: 4) { Text("Delete this automation"); Text("Removes its menu-bar icon and configuration.").font(.caption).foregroundStyle(.secondary) }; Spacer(); Button("Delete", role: .destructive) { confirmDelete = true } }
+                    }
+                }.frame(maxWidth: 630, alignment: .leading).padding(32).frame(maxWidth: .infinity)
+            }
+        }.onAppear { if draft.kind == .usb { scanUSB() }; if openAI && draft.kind == .script { showAI = true; openAI = false } }
+        .sheet(isPresented: $showAI) { AIView(path: $draft.scriptPath) }
+        .sheet(isPresented: $showIcons) { IconPicker(selection: $draft.icon) }
+        .confirmationDialog("Delete this automation?", isPresented: $confirmDelete) { Button("Delete", role: .destructive, action: delete) }
+    }
+    private func section<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 12) { Text(title).font(.headline); VStack(spacing: 0, content: content).padding(16).frame(maxWidth: .infinity, alignment: .leading).background(panelColor, in: RoundedRectangle(cornerRadius: 12)) }
+    }
+    private func settingRow<Content: View>(_ title: String, subtitle: String? = nil, @ViewBuilder content: () -> Content) -> some View {
+        HStack(alignment: .center, spacing: 14) { VStack(alignment: .leading, spacing: 4) { Text(title); if let subtitle { Text(subtitle).font(.caption).foregroundStyle(.secondary) } }.frame(maxWidth: .infinity, alignment: .leading); content() }.padding(.vertical, 12)
+    }
+    @ViewBuilder private var configuration: some View {
+        switch draft.kind {
+        case .ping:
+            section("Ping Settings") {
+                settingRow("Host", subtitle: "Hostname or IP address to monitor.") { TextField("Host", text: $draft.host).textFieldStyle(.roundedBorder).frame(width: 220) }
+                Divider()
+                settingRow("Display") { Picker("Display", selection: $draft.thresholdMode) { Text("Latency").tag(false); Text("Threshold").tag(true) }.labelsHidden().pickerStyle(.segmented).frame(width: 220) }
+                if draft.thresholdMode { settingRow("Threshold (ms)") { TextField("Threshold", value: $draft.threshold, format: .number).textFieldStyle(.roundedBorder).frame(width: 100) } }
+                settingRow("Refresh interval (seconds)") { TextField("Interval", value: $draft.interval, format: .number).textFieldStyle(.roundedBorder).frame(width: 100) }
+            }
+        case .sites:
+            section("Monitored Sites") {
+                VStack(alignment: .leading, spacing: 10) { Text("Add up to six URLs, one per line.").font(.caption).foregroundStyle(.secondary); TextEditor(text: $draft.sites).font(.body).frame(height: 90).scrollContentBackground(.hidden).padding(8).background(.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 6)); settingRow("Refresh interval (seconds)") { TextField("Interval", value: $draft.interval, format: .number).textFieldStyle(.roundedBorder).frame(width: 100) } }
+            }
+        case .usb:
+            section("Monitored Devices (\((draft.selectedDevices ?? []).count))") {
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("The icon turns on once every selected device is connected.").font(.caption).foregroundStyle(.secondary)
+                    if !draft.devices.isEmpty && (draft.selectedDevices ?? []).isEmpty { Text("Previously configured names: \(draft.devices). Select devices to use stable identifiers.").font(.caption).foregroundStyle(.secondary) }
+                    if !usbError.isEmpty { Text(usbError).foregroundStyle(.red) }
                     ForEach(usbChoices) { device in
-                        Toggle(device.name + (availableUSB.contains(where: { $0.id == device.id }) ? "" : " (disconnected)"), isOn: Binding(
-                            get: { (automation.selectedDevices ?? []).contains { $0.id == device.id } },
-                            set: { enabled in
-                                var selected = automation.selectedDevices ?? []
-                                selected.removeAll { $0.id == device.id }
-                                if enabled { selected.append(device) }
-                                automation.selectedDevices = selected
-                                automation.devices = ""
-                            }))
+                        Toggle(isOn: Binding(get: { (draft.selectedDevices ?? []).contains { $0.id == device.id } }, set: { enabled in var selected = draft.selectedDevices ?? []; selected.removeAll { $0.id == device.id }; if enabled { selected.append(device) }; draft.selectedDevices = selected; draft.devices = "" })) { HStack { Glyph(name: "usb", size: 16).foregroundStyle(.green); Text(device.name); Spacer(); Text(availableUSB.contains(where: { $0.id == device.id }) ? "Connected" : "Disconnected").font(.caption).foregroundStyle(.secondary) } }.padding(.vertical, 5)
                     }
                     if usbChoices.isEmpty && usbError.isEmpty { Text("No USB devices found. Connect a device and scan again.").foregroundStyle(.secondary) }
-                case .notifications:
-                    TextField("Dock app name", text: $automation.appName); Toggle("Show badge text", isOn: $automation.badgeCounter)
-                    Button("Request Accessibility access") { let options = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary; _ = AXIsProcessTrustedWithOptions(options) }
-                case .script:
-                    HStack { TextField("Script path", text: $automation.scriptPath); Button("Choose…") { let panel = NSOpenPanel(); panel.canChooseDirectories = false; if panel.runModal() == .OK { automation.scriptPath = panel.url?.path ?? "" } } }
-                    Button("Create with Claude or Codex…") { showAI = true }
-                    Text("Scripts must print one JSON object containing text and/or icon within five seconds.").font(.caption).foregroundStyle(.secondary)
+                    Button("Scan USB Devices") { scanUSB() }
                 }
             }
-            HStack { Button("Delete", role: .destructive) { confirmDelete = true }; Spacer(); Button("Save & Refresh") { save() }.keyboardShortcut(.defaultAction) }
-        }.formStyle(.grouped).onAppear { if automation.kind == .usb { scanUSB() } }.sheet(isPresented: $showAI) { AIView(path: $automation.scriptPath) }.confirmationDialog("Delete this automation?", isPresented: $confirmDelete) { Button("Delete", role: .destructive, action: delete) }
-    }
-    private var usbChoices: [USBDevice] {
-        var choices = availableUSB
-        for device in automation.selectedDevices ?? [] where !choices.contains(where: { $0.id == device.id }) { choices.append(device) }
-        return choices
-    }
-    private func scanUSB() {
-        Task {
-            do { availableUSB = try await Task.detached { try USBScanner.scan() }.value; usbError = "" }
-            catch { usbError = "Could not scan USB devices: \(error.localizedDescription)" }
+        case .notifications:
+            section("Notification Settings") {
+                settingRow("Dock app name") { TextField("App name", text: $draft.appName).textFieldStyle(.roundedBorder).frame(width: 220) }
+                settingRow("Show badge text") { Toggle("Show badge text", isOn: $draft.badgeCounter).labelsHidden() }
+                Button("Request Accessibility access") { let options = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary; _ = AXIsProcessTrustedWithOptions(options) }
+            }
+        case .script:
+            section("Script") {
+                VStack(alignment: .leading, spacing: 12) {
+                    HStack { TextField("Script path", text: $draft.scriptPath).textFieldStyle(.roundedBorder); Button("Choose…") { let panel = NSOpenPanel(); panel.canChooseDirectories = false; if panel.runModal() == .OK { draft.scriptPath = panel.url?.path ?? "" } } }
+                    Button { showAI = true } label: { HStack { Glyph(name: "sparkles", size: 16); Text("Create a script with AI") } }.foregroundStyle(.purple)
+                    Text("Scripts must print one JSON object containing text and/or icon within five seconds.").font(.caption).foregroundStyle(.secondary)
+                    settingRow("Refresh interval (seconds)") { TextField("Interval", value: $draft.interval, format: .number).textFieldStyle(.roundedBorder).frame(width: 100) }
+                }
+            }
         }
+    }
+    private var usbChoices: [USBDevice] { var choices = availableUSB; for device in draft.selectedDevices ?? [] where !choices.contains(where: { $0.id == device.id }) { choices.append(device) }; return choices }
+    private func scanUSB() { Task { do { availableUSB = try await Task.detached { try USBScanner.scan() }.value; usbError = "" } catch { usbError = "Could not scan USB devices: \(error.localizedDescription)" } } }
+}
+struct ColorSwatches: View {
+    @Binding var value: String
+    let label: String
+    var body: some View {
+        HStack(spacing: 5) {
+            ForEach(palette, id: \.self) { hex in
+                Button { value = hex } label: { ZStack { Circle().fill(Color(nsColor: NSColor(hex: hex))); if value.uppercased() == hex { Glyph(name: "check", size: 11).foregroundStyle(.white) } }.frame(width: 20, height: 20).overlay(Circle().stroke(value.uppercased() == hex ? Color.white : .clear, lineWidth: 2)) }.buttonStyle(.plain).help(hex)
+            }
+            ColorPicker(label, selection: Binding(get: { Color(nsColor: NSColor(hex: value)) }, set: { color in if let rgb = NSColor(color).usingColorSpace(.sRGB) { value = String(format: "#%02X%02X%02X", Int(rgb.redComponent * 255), Int(rgb.greenComponent * 255), Int(rgb.blueComponent * 255)) } }), supportsOpacity: false).labelsHidden().frame(width: 42)
+        }
+    }
+}
+struct IconPicker: View {
+    @Environment(\.dismiss) private var dismiss
+    @Binding var selection: String
+    @State private var query = ""
+    var filtered: [String] { query.isEmpty ? Lucide.names : Lucide.names.filter { $0.localizedCaseInsensitiveContains(query) } }
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Choose Icon").font(.title2.bold()); Text("Search the icon library.").foregroundStyle(.secondary)
+            TextField("Search icons", text: $query).textFieldStyle(.roundedBorder)
+            ScrollView { LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 8), spacing: 6) {
+                ForEach(filtered, id: \.self) { name in Button { selection = name; dismiss() } label: { Glyph(name: name, size: 22).frame(maxWidth: .infinity).frame(height: 42).background(selection == name ? Color.accentColor.opacity(0.2) : Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 7)) }.buttonStyle(.plain).help(name).accessibilityLabel(name) }
+            } }
+            HStack { Text("\(filtered.count) icons").font(.caption).foregroundStyle(.secondary); Spacer(); Button("Cancel") { dismiss() } }
+        }.padding(20).frame(width: 520, height: 480)
     }
 }
 struct AIView: View {
@@ -114,7 +247,7 @@ struct AIView: View {
     func generate() {
         working = true; status = "Running \(provider)…"
         let request = """
-        Write a macOS bash script for HyperTray. It must exit within five seconds and print exactly one JSON object with optional string fields text (maximum 10 characters), icon (SF Symbol name), and icon_color (hex #RRGGBB). At least text or icon is required. Return only the script, starting with #!/bin/bash, no Markdown. Request: \(prompt)
+        Write a macOS bash script for HyperTray. It must exit within five seconds and print exactly one JSON object with optional string fields text (maximum 10 characters), icon (Lucide icon name, in kebab-case), and icon_color (hex #RRGGBB). At least text or icon is required. Return only the script, starting with #!/bin/bash, no Markdown. Request: \(prompt)
         """
         let chosen = provider
         Task {

@@ -16,16 +16,16 @@ The app stays running when its window is closed. Reopen it from the Dock, or cho
 
 ## Automations
 
-Create an automation in the sidebar, configure it, then choose **Save & Refresh**. Each enabled automation has its own status item; click it to see details. Ping popovers show a 15-minute graph and site popovers show sample-based availability over the last 24 hours. History is held in memory and resets when the app quits. The refresh interval is at least 30 seconds for scripts and 4 seconds for other monitors. USB monitors let you select devices from the IORegistry and track their serial number or bus location; Dock Badge uses System Events and requires Accessibility and Automation permissions. Site monitors support up to six HTTP(S) URLs.
+Create an automation in the sidebar, configure it, then choose **Save**. Each enabled automation has its own status item; click it to see details. Ping popovers show a 15-minute graph and site popovers show sample-based availability over the last 24 hours. History is held in memory and resets when the app quits. The refresh interval is at least 30 seconds for scripts and 4 seconds for other monitors. USB monitors let you select devices from the IORegistry and track their serial number or bus location; Dock Badge uses System Events and requires Accessibility and Automation permissions. Site monitors support up to six HTTP(S) URLs.
 
-A script is run with `/bin/bash` and must exit within five seconds, printing one JSON object with `text` and/or `icon`. `text` is capped at 10 characters; `icon` is an SF Symbol name; `icon_color` is a six-digit hex color. For example:
+A script is run with `/bin/bash` and must exit within five seconds, printing one JSON object with `text` and/or `icon`. `text` is capped at 10 characters; `icon` is a Lucide icon name; `icon_color` accepts hex or RGB color values. For example:
 
 ```bash
 #!/bin/bash
-printf '{"text":"%s","icon":"cloud.sun"}\n' '21 °C'
+printf '{"text":"%s","icon":"cloud-sun"}\n' '21 °C'
 ```
 
-Scripts run with your user account's permissions. Review scripts before saving and enabling them. Existing Glaze scripts that use Lucide icon names may need an SF Symbol replacement. This version keeps its own configuration and does not automatically import Glaze data.
+Scripts run with your user account's permissions. Review scripts before saving and enabling them. The app bundles Lucide 0.542.0, matching the original Glaze icon library. This version keeps its own configuration and does not automatically import Glaze data.
 
 ## AI script generation
 
