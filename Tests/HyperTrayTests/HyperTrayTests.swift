@@ -141,4 +141,34 @@ final class HyperTrayTests: XCTestCase {
         XCTAssertEqual(try runProcess("/bin/cat", [], input: prompt), prompt)
     }
 
+    func testGlazeImportPreservesConfigurationAndDoesNotOverwrite() throws {
+        let pingID = UUID(), usbID = UUID(), scriptID = UUID(), sitesID = UUID(), unknownID = UUID()
+        let json: [String: Any] = ["automations": [
+            ["id": pingID.uuidString, "type": "ping", "name": "Latency", "enabled": true, "icon": "waves", "color": "#ABCDEF", "offColor": "#123456FF", "config": ["host": "example.com", "mode": "threshold", "thresholdMs": 150]],
+            ["id": usbID.uuidString, "type": "usb", "name": "Camera", "config": ["selectedDevices": [["id": "usb-id", "name": "Camera"]]]],
+            ["id": scriptID.uuidString, "type": "script", "name": "Weather", "config": ["scriptPath": "/tmp/weather.sh", "intervalSec": 45]],
+            ["id": sitesID.uuidString, "type": "sites", "name": "Sites", "config": ["sites": [["url": "https://example.com"]]]],
+            ["id": unknownID.uuidString, "type": "notifications", "config": [:]]
+        ]]
+        let plan = try GlazeImport.parse(JSONSerialization.data(withJSONObject: json))
+        XCTAssertEqual(plan.automations.count, 4); XCTAssertEqual(plan.ignoredCount, 1)
+        let ping = try XCTUnwrap(plan.automations.first { $0.id == pingID })
+        XCTAssertTrue(ping.thresholdMode); XCTAssertEqual(ping.threshold, 150); XCTAssertEqual(ping.offColor, "#123456")
+        XCTAssertEqual(plan.automations.first { $0.id == usbID }?.selectedDevices?.first?.id, "usb-id")
+        XCTAssertEqual(plan.automations.first { $0.id == scriptID }?.scriptPath, "/tmp/weather.sh")
+        XCTAssertEqual(plan.automations.first { $0.id == scriptID }?.interval, 45)
+        XCTAssertEqual(plan.automations.first { $0.id == sitesID }?.sites, "https://example.com")
+        var existing = ping; existing.name = "Keep my edits"
+        let merged = GlazeImport.merge(existing: [existing], incoming: plan.automations, paused: true)
+        XCTAssertEqual(merged.added, 3); XCTAssertEqual(merged.skipped, 1)
+        XCTAssertEqual(merged.automations[0].name, "Keep my edits"); XCTAssertTrue(merged.automations[0].enabled)
+        XCTAssertTrue(merged.automations.dropFirst().allSatisfy { !$0.enabled })
+        XCTAssertEqual(GlazeImport.merge(existing: merged.automations, incoming: plan.automations, paused: false).added, 0)
+    }
+    func testLiveGlazeStoreWhenRequested() throws {
+        guard let path = ProcessInfo.processInfo.environment["HYPERTRAY_TEST_GLAZE_STORE"] else { throw XCTSkip("Live Glaze store access is opt-in") }
+        let plan = try GlazeImport.parse(Data(contentsOf: URL(fileURLWithPath: path)))
+        XCTAssertFalse(plan.automations.isEmpty)
+    }
+
 }

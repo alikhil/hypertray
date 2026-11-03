@@ -14,6 +14,8 @@ struct MainView: View {
     @EnvironmentObject var store: Store
     @State private var openAI = false
     @State private var creation: Automation?
+    @State private var importPreview: ImportPreview?
+    @State private var importMessage: String?
     var body: some View {
         HStack(spacing: 0) {
             sidebar.frame(width: 200)
@@ -29,9 +31,31 @@ struct MainView: View {
                 } else { HomeView(create: { beginCreation($0) }, createWithAI: { beginCreation(.script); openAI = true }) }
             }.frame(maxWidth: .infinity, maxHeight: .infinity)
         }.background(pageColor)
+        .sheet(item: $importPreview) { preview in
+            ImportPreviewView(preview: preview, existing: store.automations) { paused in
+                do {
+                    let result = try store.importGlaze(preview.plan.automations, paused: paused)
+                    importMessage = "Imported \(result.added) automation(s); skipped \(result.skipped) already present."
+                } catch { importMessage = "Could not save the import: \(error.localizedDescription)" }
+            }
+        }
+        .alert("Import from Glaze", isPresented: Binding(get: { importMessage != nil }, set: { if !$0 { importMessage = nil } })) { Button("OK") { importMessage = nil } } message: { Text(importMessage ?? "") }
         .overlay(alignment: .bottom) { if !store.message.isEmpty { Text(store.message).foregroundStyle(.red).padding().background(.regularMaterial) } }
     }
     private func beginCreation(_ kind: Kind) { store.selected = nil; creation = Automation(kind: kind) }
+    private func chooseGlazeStore() {
+        let panel = NSOpenPanel()
+        panel.title = "Select the Glaze HyperTray store"
+        panel.prompt = "Review Import"
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = false
+        let defaultDirectory = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("app.glaze.macos.5c8klvn1", isDirectory: true)
+        if FileManager.default.fileExists(atPath: defaultDirectory.path) { panel.directoryURL = defaultDirectory }
+        if panel.runModal() == .OK, let url = panel.url {
+            do { importPreview = ImportPreview(plan: try GlazeImport.parse(Data(contentsOf: url)), source: url.lastPathComponent) }
+            catch { importMessage = "Could not read the Glaze store: \(error.localizedDescription)" }
+        }
+    }
     private var sidebar: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack { Text("HyperTray").font(.headline); Spacer(); Button { creation = nil; store.selected = nil } label: { Glyph(name: "plus", size: 16) }.buttonStyle(.borderless).help("New automation") }.padding(16)
@@ -56,7 +80,8 @@ struct MainView: View {
                 }.padding(10)
             }
             Spacer(minLength: 0)
-            Button { creation = nil; store.selected = nil } label: { HStack { Glyph(name: "plus", size: 15); Text("New Automation"); Spacer() }.padding(10).contentShape(Rectangle()) }.buttonStyle(.plain).padding(10)
+            Button { creation = nil; store.selected = nil } label: { HStack { Glyph(name: "plus", size: 15); Text("New Automation"); Spacer() }.padding(10).contentShape(Rectangle()) }.buttonStyle(.plain).padding(.horizontal, 10)
+            Button("Import from Glaze…", action: chooseGlazeStore).buttonStyle(.link).font(.caption).padding(.horizontal, 20).padding(.bottom, 14)
         }.background(panelColor)
     }
 }
@@ -299,5 +324,37 @@ struct AIView: View {
             } catch { if !Task.isCancelled { status = error.localizedDescription } }
             working = false
         }
+    }
+}
+
+struct ImportPreview: Identifiable {
+    let id = UUID()
+    let plan: GlazeImport.Plan
+    let source: String
+}
+struct ImportPreviewView: View {
+    @Environment(\.dismiss) private var dismiss
+    let preview: ImportPreview
+    let existing: [Automation]
+    let performImport: (Bool) -> Void
+    @State private var paused = true
+    private var knownIDs: Set<UUID> { Set(existing.map(\.id)) }
+    private var newAutomations: [Automation] { preview.plan.automations.filter { !knownIDs.contains($0.id) } }
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("Import from Glaze").font(.title2.bold())
+            Text("Review automations from \(preview.source). Items with matching IDs are skipped; existing automations are never overwritten.").foregroundStyle(.secondary)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 8) {
+                    ForEach(preview.plan.automations) { automation in
+                        HStack { Glyph(name: automation.icon, size: 16); Text(automation.name); Spacer(); Text(knownIDs.contains(automation.id) ? "Already imported" : automation.kind.shortLabel).foregroundStyle(.secondary) }.padding(8)
+                    }
+                }.frame(maxWidth: .infinity, alignment: .leading)
+            }.frame(minHeight: 100, maxHeight: 260)
+            if preview.plan.ignoredCount > 0 { Text("\(preview.plan.ignoredCount) unsupported item(s) will be skipped.").font(.caption).foregroundStyle(.secondary) }
+            Toggle("Import paused", isOn: $paused)
+            Text(paused ? "Resume each automation when you are ready. Script paths are kept, not copied." : "Enabled automations, including scripts, will run immediately. Script paths are kept, not copied.").font(.caption).foregroundStyle(.secondary)
+            HStack { Button("Cancel") { dismiss() }; Spacer(); Button("Import \(newAutomations.count) Automations") { dismiss(); performImport(paused) }.buttonStyle(.borderedProminent).disabled(newAutomations.isEmpty) }
+        }.padding(24).frame(width: 540)
     }
 }

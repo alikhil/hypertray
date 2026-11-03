@@ -23,6 +23,15 @@ import AppKit
         do { try JSONEncoder.pretty.encode(automations).write(to: file, options: .atomic); message = "" } catch { message = "Could not save: \(error.localizedDescription)" }
         refresh()
     }
+    func importGlaze(_ incoming: [Automation], paused: Bool) throws -> (added: Int, skipped: Int) {
+        let merged = GlazeImport.merge(existing: automations, incoming: incoming, paused: paused)
+        guard merged.added > 0 else { return (0, merged.skipped) }
+        // Commit to disk first so an error cannot leave the UI and persisted store out of sync.
+        try JSONEncoder.pretty.encode(merged.automations).write(to: file, options: .atomic)
+        automations = merged.automations
+        refresh()
+        return (merged.added, merged.skipped)
+    }
     func delete(_ id: UUID) { automations.removeAll { $0.id == id }; selected = automations.first?.id; save() }
     func refresh() {
         tasks.values.forEach { $0.cancel() }; tasks.removeAll()

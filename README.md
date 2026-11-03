@@ -25,7 +25,7 @@ A script is run with `/bin/bash` and must exit within five seconds, printing one
 printf '{"text":"%s","icon":"cloud-sun"}\n' '21 °C'
 ```
 
-Scripts run with your user account's permissions. Review scripts before saving and enabling them. The app bundles Lucide 0.542.0, matching the original Glaze icon library. This version keeps its own configuration and does not automatically import Glaze data.
+Scripts run with your user account's permissions. Review scripts before saving and enabling them. The app bundles Lucide 0.542.0, matching the original Glaze icon library. This version keeps its own configuration. To bring over existing settings, choose **Import from Glaze…**, select the original `hypertray-store.json`, and review the list. Existing IDs are skipped and imports are paused by default; script paths are referenced rather than copied.
 
 ## AI script generation
 
