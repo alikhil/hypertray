@@ -73,7 +73,7 @@ struct HomeView: View {
         ScrollView {
             VStack(spacing: 30) {
                 VStack(spacing: 8) {
-                    Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 64, height: 64)
+                    AnimatedLogo().frame(width: 84, height: 84).clipShape(RoundedRectangle(cornerRadius: 21)).accessibilityLabel("HyperTray")
                     Text("Create a new automation").font(.system(size: 25, weight: .bold))
                     Text("A tray automation drives a menu-bar icon from live system status. Choose a type to get started.").foregroundStyle(.secondary).multilineTextAlignment(.center)
                 }
