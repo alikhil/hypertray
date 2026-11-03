@@ -118,4 +118,27 @@ final class HyperTrayTests: XCTestCase {
         XCTAssertEqual(success.text, "OK"); XCTAssertNil(success.icon)
     }
 
+    func testScriptGenerationSupportsRevisionsAndFencedOutput() throws {
+        let existing = "#!/bin/bash\necho old"
+        let request = ScriptGeneration.request(description: "show new", currentScript: existing)
+        XCTAssertTrue(request.contains(existing))
+        XCTAssertTrue(request.contains("show new"))
+        XCTAssertEqual(try ScriptGeneration.cleanOutput("```bash\n#!/bin/bash\necho new\n```"), "#!/bin/bash\necho new")
+        XCTAssertEqual(try ScriptGeneration.cleanOutput("  #!/bin/bash\necho ok\n"), "#!/bin/bash\necho ok")
+        XCTAssertThrowsError(try ScriptGeneration.cleanOutput("   "))
+    }
+
+    func testProcessCancellationStopsCommand() {
+        let start = Date()
+        XCTAssertThrowsError(try runProcess("/bin/sleep", ["10"], shouldCancel: { true })) { error in
+            XCTAssertTrue(error is CancellationError)
+        }
+        XCTAssertLessThan(Date().timeIntervalSince(start), 3)
+    }
+
+    func testProcessReceivesLargePromptThroughStandardInput() throws {
+        let prompt = String(repeating: "HyperTray request\n", count: 6_000)
+        XCTAssertEqual(try runProcess("/bin/cat", [], input: prompt), prompt)
+    }
+
 }

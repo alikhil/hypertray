@@ -196,7 +196,7 @@ struct EditorView: View {
             section("Script") {
                 VStack(alignment: .leading, spacing: 12) {
                     HStack { TextField("Script path", text: $draft.scriptPath).textFieldStyle(.roundedBorder); Button("Choose…") { let panel = NSOpenPanel(); panel.canChooseDirectories = false; if panel.runModal() == .OK { draft.scriptPath = panel.url?.path ?? "" } } }
-                    Button { showAI = true } label: { HStack { Glyph(name: "sparkles", size: 16); Text("Create a script with AI") } }.foregroundStyle(.purple)
+                    Button { showAI = true } label: { HStack { Glyph(name: "sparkles", size: 16); Text(draft.scriptPath.isEmpty ? "Generate with AI" : "Edit with AI") } }.foregroundStyle(.purple)
                     Text("Scripts must print one JSON object containing text and/or icon within five seconds.").font(.caption).foregroundStyle(.secondary)
                     settingRow("Refresh interval (seconds)") { TextField("Interval", value: $draft.interval, format: .number).textFieldStyle(.roundedBorder).frame(width: 100) }
                 }
@@ -239,35 +239,64 @@ struct AIView: View {
     @Binding var path: String
     @State private var provider = "claude"
     @State private var prompt = ""
+    @State private var changeRequest = ""
     @State private var script = ""
     @State private var status = ""
     @State private var working = false
+    @State private var requestTask: Task<Void, Never>?
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("Create a script with AI").font(.title2.bold())
+            Text(script.isEmpty ? "Create a script with AI" : "Review your script").font(.title2.bold())
             Picker("CLI", selection: $provider) { Text("Claude").tag("claude"); Text("Codex").tag("codex") }.pickerStyle(.segmented)
-            TextField("Describe what you want to monitor", text: $prompt)
-            HStack { Button(working ? "Generating…" : "Generate") { generate() }.disabled(working || prompt.isEmpty); Text(status).foregroundStyle(.secondary).lineLimit(2) }
-            Text("Review and edit the generated script before saving.").font(.caption)
+            HStack {
+                TextField("Describe what you want to monitor", text: $prompt)
+                Button(working ? "Generating…" : "Generate") { generate(revise: false) }.disabled(working || prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+            Text("Review and edit the script before saving.").font(.caption).foregroundStyle(.secondary)
             TextEditor(text: $script).font(.system(.body, design: .monospaced)).border(.quaternary)
-            HStack { Button("Cancel") { dismiss() }; Spacer(); Button("Save Script…") { let panel = NSSavePanel(); panel.nameFieldStringValue = "hypertray-script.sh"; if panel.runModal() == .OK, let url = panel.url { do { try script.write(to: url, atomically: true, encoding: .utf8); path = url.path; dismiss() } catch { status = error.localizedDescription } } }.disabled(script.isEmpty) }
-        }.padding(24).frame(width: 620, height: 500)
+            if !script.isEmpty {
+                HStack {
+                    TextField("Ask for changes", text: $changeRequest)
+                    Button("Apply Changes") { generate(revise: true) }.disabled(working || changeRequest.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
+            }
+            if !status.isEmpty { Text(status).font(.caption).foregroundStyle(.secondary).lineLimit(3).textSelection(.enabled) }
+            HStack { Button("Cancel") { dismiss() }; Spacer(); Button("Save Script…") { saveScript() }.disabled(working || script.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty) }
+        }.padding(24).frame(width: 620, height: 540).onAppear(perform: loadExistingScript).onDisappear { requestTask?.cancel() }
     }
-    func generate() {
-        working = true; status = "Running \(provider)…"
-        let request = """
-        Write a macOS bash script for HyperTray. It must exit within five seconds and print exactly one JSON object with optional string fields text (maximum 10 characters), icon (Lucide icon name, in kebab-case), and icon_color (hex #RRGGBB). At least text or icon is required. Return only the script, starting with #!/bin/bash, no Markdown. Request: \(prompt)
-        """
+    private func loadExistingScript() {
+        guard !path.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        do { script = try String(contentsOfFile: path, encoding: .utf8); status = "Loaded existing script for review." }
+        catch { status = "Could not read the selected script: \(error.localizedDescription)" }
+    }
+    private func saveScript() {
+        let panel = NSSavePanel()
+        let existing = URL(fileURLWithPath: path)
+        panel.nameFieldStringValue = path.isEmpty ? "hypertray-script.sh" : existing.lastPathComponent
+        if !path.isEmpty { panel.directoryURL = existing.deletingLastPathComponent() }
+        if panel.runModal() == .OK, let url = panel.url {
+            do { try (script.hasSuffix("\n") ? script : script + "\n").write(to: url, atomically: true, encoding: .utf8); path = url.path; dismiss() }
+            catch { status = error.localizedDescription }
+        }
+    }
+    private func generate(revise: Bool) {
+        let requestedChange = revise ? changeRequest : prompt
+        let request = ScriptGeneration.request(description: requestedChange, currentScript: revise ? script : nil)
         let chosen = provider
-        Task {
+        working = true; status = "Running \(provider)…"
+        requestTask = Task {
+            let worker = Task.detached {
+                // A login shell locates CLI installations configured in the user's PATH.
+                let command = chosen == "claude" ? "exec claude -p --tools ''" : "exec codex exec --skip-git-repo-check --sandbox read-only -"
+                return try runProcess("/bin/zsh", ["-lc", command], timeout: 180, input: request, shouldCancel: { Task.isCancelled })
+            }
             do {
-                let output = try await Task.detached {
-                    // A login shell locates CLI installations configured in the user's PATH.
-                    let command = chosen == "claude" ? "exec claude -p --tools ''" : "exec codex exec --skip-git-repo-check --sandbox read-only -"
-                    return try runProcess("/bin/zsh", ["-lc", command], timeout: 180, input: request)
-                }.value
-                script = output.trimmingCharacters(in: .whitespacesAndNewlines); status = "Review the script before saving."
-            } catch { status = error.localizedDescription }
+                let output = try await withTaskCancellationHandler(operation: { try await worker.value }, onCancel: { worker.cancel() })
+                guard !Task.isCancelled else { return }
+                script = try ScriptGeneration.cleanOutput(output)
+                if revise { changeRequest = "" }
+                status = "Review the script before saving."
+            } catch { if !Task.isCancelled { status = error.localizedDescription } }
             working = false
         }
     }

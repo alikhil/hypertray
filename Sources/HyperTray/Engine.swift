@@ -1,22 +1,39 @@
 import AppKit
 import SwiftUI
 import ApplicationServices
+import Darwin
 
-func runProcess(_ executable: String, _ arguments: [String], timeout: TimeInterval = 5, input: String? = nil, maxOutput: Int = 1_048_576, allowNonzeroWithOutput: Bool = false) throws -> String {
+func runProcess(_ executable: String, _ arguments: [String], timeout: TimeInterval = 5, input: String? = nil, maxOutput: Int = 1_048_576, allowNonzeroWithOutput: Bool = false, shouldCancel: () -> Bool = { false }) throws -> String {
     let process = Process(); process.executableURL = URL(fileURLWithPath: executable); process.arguments = arguments
     let outputURL = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-    FileManager.default.createFile(atPath: outputURL.path, contents: nil)
+    FileManager.default.createFile(atPath: outputURL.path, contents: nil, attributes: [.posixPermissions: 0o600])
     let errorURL = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-    FileManager.default.createFile(atPath: errorURL.path, contents: nil)
+    FileManager.default.createFile(atPath: errorURL.path, contents: nil, attributes: [.posixPermissions: 0o600])
     let outputFile = try FileHandle(forWritingTo: outputURL)
     let errorFile = try FileHandle(forWritingTo: errorURL)
     defer { try? outputFile.close(); try? errorFile.close(); try? FileManager.default.removeItem(at: outputURL); try? FileManager.default.removeItem(at: errorURL) }
     // A file avoids blocking the child if it produces more than a pipe buffer.
     process.standardOutput = outputFile; process.standardError = errorFile
-    if let input { let pipe = Pipe(); process.standardInput = pipe; try process.run(); pipe.fileHandleForWriting.write(Data(input.utf8)); try? pipe.fileHandleForWriting.close() } else { try process.run() }
+    let inputURL = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    var inputFile: FileHandle?
+    defer { try? inputFile?.close(); try? FileManager.default.removeItem(at: inputURL) }
+    if let input {
+        guard FileManager.default.createFile(atPath: inputURL.path, contents: Data(input.utf8), attributes: [.posixPermissions: 0o600]) else {
+            throw NSError(domain: "HyperTray", code: 4, userInfo: [NSLocalizedDescriptionKey: "Could not prepare command input."])
+        }
+        inputFile = try FileHandle(forReadingFrom: inputURL)
+        process.standardInput = inputFile
+    }
+    try process.run()
     let deadline = Date().addingTimeInterval(timeout)
-    while process.isRunning && Date() < deadline { Thread.sleep(forTimeInterval: 0.05) }
-    if process.isRunning { process.terminate(); throw NSError(domain: "HyperTray", code: 2, userInfo: [NSLocalizedDescriptionKey: "Command timed out."]) }
+    while process.isRunning && Date() < deadline && !shouldCancel() { Thread.sleep(forTimeInterval: 0.05) }
+    if process.isRunning {
+        let cancelled = shouldCancel()
+        _ = Darwin.kill(process.processIdentifier, SIGKILL)
+        process.waitUntilExit()
+        if cancelled { throw CancellationError() }
+        throw NSError(domain: "HyperTray", code: 2, userInfo: [NSLocalizedDescriptionKey: "Command timed out."])
+    }
     process.waitUntilExit(); try outputFile.synchronize()
     let data = try Data(contentsOf: outputURL)
     guard data.count <= maxOutput else { throw NSError(domain: "HyperTray", code: 3, userInfo: [NSLocalizedDescriptionKey: "Command output is too large."]) }
