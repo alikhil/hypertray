@@ -2,24 +2,32 @@ import AppKit
 import SwiftUI
 import ApplicationServices
 
-func runProcess(_ executable: String, _ arguments: [String], timeout: TimeInterval = 5, input: String? = nil) throws -> String {
+func runProcess(_ executable: String, _ arguments: [String], timeout: TimeInterval = 5, input: String? = nil, maxOutput: Int = 1_048_576, allowNonzeroWithOutput: Bool = false) throws -> String {
     let process = Process(); process.executableURL = URL(fileURLWithPath: executable); process.arguments = arguments
-    let out = Pipe(); let err = Pipe(); process.standardOutput = out; process.standardError = err
     let outputURL = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     FileManager.default.createFile(atPath: outputURL.path, contents: nil)
+    let errorURL = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    FileManager.default.createFile(atPath: errorURL.path, contents: nil)
     let outputFile = try FileHandle(forWritingTo: outputURL)
-    defer { try? outputFile.close(); try? FileManager.default.removeItem(at: outputURL) }
+    let errorFile = try FileHandle(forWritingTo: errorURL)
+    defer { try? outputFile.close(); try? errorFile.close(); try? FileManager.default.removeItem(at: outputURL); try? FileManager.default.removeItem(at: errorURL) }
     // A file avoids blocking the child if it produces more than a pipe buffer.
-    process.standardOutput = outputFile; process.standardError = FileHandle.nullDevice
+    process.standardOutput = outputFile; process.standardError = errorFile
     if let input { let pipe = Pipe(); process.standardInput = pipe; try process.run(); pipe.fileHandleForWriting.write(Data(input.utf8)); try? pipe.fileHandleForWriting.close() } else { try process.run() }
     let deadline = Date().addingTimeInterval(timeout)
     while process.isRunning && Date() < deadline { Thread.sleep(forTimeInterval: 0.05) }
     if process.isRunning { process.terminate(); throw NSError(domain: "HyperTray", code: 2, userInfo: [NSLocalizedDescriptionKey: "Command timed out."]) }
     process.waitUntilExit(); try outputFile.synchronize()
     let data = try Data(contentsOf: outputURL)
-    guard data.count < 1_048_576 else { throw NSError(domain: "HyperTray", code: 3, userInfo: [NSLocalizedDescriptionKey: "Command output is too large."]) }
+    guard data.count <= maxOutput else { throw NSError(domain: "HyperTray", code: 3, userInfo: [NSLocalizedDescriptionKey: "Command output is too large."]) }
     let text = String(decoding: data, as: UTF8.self)
-    if process.terminationStatus != 0 && text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { throw NSError(domain: "HyperTray", code: Int(process.terminationStatus), userInfo: [NSLocalizedDescriptionKey: "Command failed (exit \(process.terminationStatus))."]) }
+    if process.terminationStatus != 0 && !(allowNonzeroWithOutput && !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty) {
+        try? errorFile.synchronize()
+        let errorData = (try? Data(contentsOf: errorURL)) ?? Data()
+        let lines = String(decoding: errorData.suffix(2048), as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+        let description = lines.isEmpty ? "Command failed (exit \(process.terminationStatus))." : "Command failed (exit \(process.terminationStatus)): \(lines)"
+        throw NSError(domain: "HyperTray", code: Int(process.terminationStatus), userInfo: [NSLocalizedDescriptionKey: description])
+    }
     return text
 }
 
@@ -29,7 +37,7 @@ enum Monitor {
             switch a.kind {
             case .script:
                 guard !a.scriptPath.isEmpty else { throw error("Choose a script file.") }
-                let result = try runProcess("/bin/bash", [a.scriptPath])
+                let result = try runProcess("/bin/bash", [a.scriptPath], allowNonzeroWithOutput: true)
                 let output = try ScriptOutput.parse(Data(result.utf8))
                 return ResultState(text: output.text ?? "", detail: result.trimmingCharacters(in: .whitespacesAndNewlines), good: true, icon: output.icon, color: output.iconColor)
             case .ping:
@@ -50,11 +58,19 @@ enum Monitor {
                 }
                 return ResultState(text: "\(up)/\(entries.count)", detail: details.joined(separator: "\n"), good: up == entries.count)
             case .usb:
-                let output = try runProcess("/usr/sbin/ioreg", ["-p", "IOUSB", "-l", "-w", "0"], timeout: 10)
+                let available = try USBScanner.scan()
+                let selected = a.selectedDevices ?? []
+                if !selected.isEmpty {
+                    let connected = Set(available.map(\.id))
+                    let count = selected.filter { connected.contains($0.id) }.count
+                    return ResultState(text: "\(count)/\(selected.count)", detail: selected.map { "\($0.name): \(connected.contains($0.id) ? "connected" : "not found")" }.joined(separator: "\n"), good: count == selected.count)
+                }
+                // Preserve configurations from releases that stored names only.
                 let names = a.devices.components(separatedBy: .newlines).map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
-                guard !names.isEmpty else { throw error("Enter USB device names, one per line.") }
-                let matched = names.filter { output.localizedCaseInsensitiveContains($0) }
-                return ResultState(text: "\(matched.count)/\(names.count)", detail: names.map { "\($0): \(matched.contains($0) ? "connected" : "not found")" }.joined(separator: "\n"), good: matched.count == names.count)
+                guard !names.isEmpty else { throw error("Select at least one USB device.") }
+                let connected = Set(available.map { $0.name.lowercased() })
+                let count = names.filter { connected.contains($0.lowercased()) }.count
+                return ResultState(text: "\(count)/\(names.count)", detail: names.map { "\($0): \(connected.contains($0.lowercased()) ? "connected" : "not found")" }.joined(separator: "\n"), good: count == names.count)
             case .notifications:
                 guard AXIsProcessTrusted() else { throw error("Enable Accessibility access in System Settings to read Dock badges.") }
                 guard !a.appName.isEmpty else { throw error("Enter a Dock app name.") }
@@ -82,4 +98,33 @@ enum Monitor {
         } catch { return ResultState(detail: error.localizedDescription) }
     }
     static func error(_ message: String) -> NSError { NSError(domain: "HyperTray", code: 1, userInfo: [NSLocalizedDescriptionKey: message]) }
+}
+
+/// Reads only USB device nodes, not unrelated registry properties.
+enum USBScanner {
+    static func scan() throws -> [USBDevice] {
+        let output = try runProcess("/usr/sbin/ioreg", ["-p", "IOUSB", "-a", "-l", "-w", "0"], timeout: 10, maxOutput: 8 * 1_048_576)
+        return try parse(Data(output.utf8))
+    }
+    static func parse(_ data: Data) throws -> [USBDevice] {
+        let root = try PropertyListSerialization.propertyList(from: data, options: [], format: nil)
+        var devices: [String: USBDevice] = [:]
+        func visit(_ value: Any) {
+            guard let node = value as? [String: Any] else { return }
+            let type = node["IOObjectClass"] as? String ?? ""
+            if type == "IOUSBHostDevice" || type == "IOUSBDevice" {
+                let rawName = (node["USB Product Name"] as? String) ?? (node["kUSBProductString"] as? String) ?? (node["IORegistryEntryName"] as? String) ?? "Unknown USB Device"
+                let name = rawName.replacingOccurrences(of: "@[0-9A-Fa-f]+$", with: "", options: .regularExpression)
+                let vendor = (node["idVendor"] as? NSNumber)?.intValue
+                let product = (node["idProduct"] as? NSNumber)?.intValue
+                let serial = (node["USB Serial Number"] as? String) ?? (node["kUSBSerialNumberString"] as? String)
+                let location = (node["locationID"] as? NSNumber)?.stringValue ?? ""
+                let id = "\(vendor.map { String(format: "0x%04x", $0) } ?? "")|\(product.map { String(format: "0x%04x", $0) } ?? "")|\(serial.flatMap { $0.isEmpty ? nil : $0 } ?? location)"
+                devices[id] = USBDevice(id: id, name: name)
+            }
+            for child in node["IORegistryEntryChildren"] as? [Any] ?? [] { visit(child) }
+        }
+        if let roots = root as? [Any] { roots.forEach(visit) } else { visit(root) }
+        return devices.values.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+    }
 }

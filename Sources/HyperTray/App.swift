@@ -34,7 +34,7 @@ import AppKit
                     let result = await Task.detached { await Monitor.check(a) }.value
                     guard !Task.isCancelled, let self else { return }
                     self.results[a.id] = result; self.update(a, result)
-                    try? await Task.sleep(nanoseconds: UInt64(max(30, min(a.interval, 86400)) * 1_000_000_000))
+                    try? await Task.sleep(nanoseconds: UInt64(max(a.kind == .script ? 30 : 4, min(a.interval, 86400)) * 1_000_000_000))
                 }
             }
         }

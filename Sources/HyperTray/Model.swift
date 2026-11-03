@@ -19,11 +19,15 @@ struct Automation: Codable, Identifiable, Equatable {
     var threshold = 200.0
     var thresholdMode = false
     var sites = ""
-    var devices = ""
+    var devices = "" // Legacy name-based selections.
+    var selectedDevices: [USBDevice]? = nil
     var appName = ""
     var badgeCounter = true
     var scriptPath = ""
-    init(kind: Kind) { self.kind = kind; self.name = kind.label; self.icon = kind.symbol }
+    init(kind: Kind) {
+        self.kind = kind; self.name = kind.label; self.icon = kind.symbol
+        switch kind { case .usb, .notifications: interval = 4; case .ping: interval = 15; case .sites: interval = 30; case .script: interval = 60 }
+    }
 }
 struct ScriptOutput: Decodable, Equatable {
     var icon: String?
@@ -45,4 +49,9 @@ struct ResultState {
     var good = false
     var icon: String? = nil
     var color: String? = nil
+}
+
+struct USBDevice: Codable, Identifiable, Equatable {
+    var id: String
+    var name: String
 }

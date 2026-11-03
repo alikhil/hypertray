@@ -16,7 +16,7 @@ The app stays running when its window is closed. Reopen it from the Dock, or cho
 
 ## Automations
 
-Create an automation in the sidebar, configure it, then choose **Save & Refresh**. Each enabled automation has its own status item; click it to see details. The refresh interval is at least 30 seconds. USB monitors match names against the IORegistry; Dock Badge uses System Events and requires Accessibility and Automation permissions. Site monitors support up to six HTTP(S) URLs.
+Create an automation in the sidebar, configure it, then choose **Save & Refresh**. Each enabled automation has its own status item; click it to see details. The refresh interval is at least 30 seconds for scripts and 4 seconds for other monitors. USB monitors let you select devices from the IORegistry and track their serial number or bus location; Dock Badge uses System Events and requires Accessibility and Automation permissions. Site monitors support up to six HTTP(S) URLs.
 
 A script is run with `/bin/bash` and must exit within five seconds, printing one JSON object with `text` and/or `icon`. `text` is capped at 10 characters; `icon` is an SF Symbol name; `icon_color` is a six-digit hex color. For example:
 

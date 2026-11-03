@@ -22,4 +22,33 @@ final class HyperTrayTests: XCTestCase {
         XCTAssertEqual(try runProcess("/bin/echo", ["hello"]).trimmingCharacters(in: .whitespacesAndNewlines), "hello")
         XCTAssertThrowsError(try runProcess("/bin/sleep", ["2"], timeout: 0.1))
     }
+    func testUSBRegistryParsesOnlyDeviceNodesAndUsesStableIdentity() throws {
+        let tree: [String: Any] = ["IOObjectClass": "Root", "USB Product Name": "Not a device", "IORegistryEntryChildren": [
+            ["IOObjectClass": "IOUSBHostDevice", "USB Product Name": "Camera", "idVendor": 1133, "idProduct": 42, "USB Serial Number": "serial", "locationID": 123],
+            ["IOObjectClass": "IOUSBDevice", "kUSBProductString": "Keyboard", "idVendor": 12, "idProduct": 34, "locationID": 456],
+            ["IOObjectClass": "Other", "USB Product Name": "Ignored"]
+        ]]
+        let data = try PropertyListSerialization.data(fromPropertyList: tree, format: .xml, options: 0)
+        XCTAssertEqual(try USBScanner.parse(data), [USBDevice(id: "0x046d|0x002a|serial", name: "Camera"), USBDevice(id: "0x000c|0x0022|456", name: "Keyboard")])
+    }
+    func testProcessReportsStderrOnFailureEvenWithStdout() throws {
+        XCTAssertThrowsError(try runProcess("/bin/bash", ["-c", "echo partial; echo useful-error >&2; exit 3"])) { error in
+            XCTAssertTrue(error.localizedDescription.contains("useful-error"))
+        }
+        XCTAssertEqual(try runProcess("/bin/bash", ["-c", "echo ok; exit 3"], allowNonzeroWithOutput: true).trimmingCharacters(in: .whitespacesAndNewlines), "ok")
+    }
+
+    func testLiveUSBScanWhenRequested() throws {
+        guard ProcessInfo.processInfo.environment["HYPERTRAY_TEST_LIVE_USB"] == "1" else { throw XCTSkip("Live USB registry access is opt-in") }
+        let devices = try USBScanner.scan()
+        XCTAssertEqual(Set(devices.map(\.id)).count, devices.count)
+    }
+    func testOlderAutomationWithoutUSBSelectionStillDecodes() throws {
+        let a = Automation(kind: .usb)
+        var object = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(a)) as? [String: Any])
+        object.removeValue(forKey: "selectedDevices")
+        let loaded = try JSONDecoder().decode(Automation.self, from: JSONSerialization.data(withJSONObject: object))
+        XCTAssertNil(loaded.selectedDevices)
+    }
+
 }

@@ -30,6 +30,8 @@ struct EditorView: View {
     var delete: () -> Void
     @State private var showAI = false
     @State private var confirmDelete = false
+    @State private var availableUSB: [USBDevice] = []
+    @State private var usbError = ""
     var body: some View {
         Form {
             Section { Text(automation.kind.label).font(.title.bold()); Text(result?.detail ?? "Waiting for first check").foregroundStyle(.secondary).textSelection(.enabled) }
@@ -49,7 +51,23 @@ struct EditorView: View {
                 case .sites:
                     Text("URLs, one per line (up to six)"); TextEditor(text: $automation.sites).frame(height: 90).border(.quaternary)
                 case .usb:
-                    Text("USB device names, one per line"); TextEditor(text: $automation.devices).frame(height: 90).border(.quaternary)
+                    HStack { Text("Monitored devices"); Spacer(); Button("Scan USB Devices") { scanUSB() } }
+                    if !usbError.isEmpty { Text(usbError).foregroundStyle(.red) }
+                    if !(automation.devices.isEmpty) && (automation.selectedDevices ?? []).isEmpty {
+                        Text("Previously configured names: \(automation.devices). Select devices below to use stable identifiers.").font(.caption).foregroundStyle(.secondary)
+                    }
+                    ForEach(usbChoices) { device in
+                        Toggle(device.name + (availableUSB.contains(where: { $0.id == device.id }) ? "" : " (disconnected)"), isOn: Binding(
+                            get: { (automation.selectedDevices ?? []).contains { $0.id == device.id } },
+                            set: { enabled in
+                                var selected = automation.selectedDevices ?? []
+                                selected.removeAll { $0.id == device.id }
+                                if enabled { selected.append(device) }
+                                automation.selectedDevices = selected
+                                automation.devices = ""
+                            }))
+                    }
+                    if usbChoices.isEmpty && usbError.isEmpty { Text("No USB devices found. Connect a device and scan again.").foregroundStyle(.secondary) }
                 case .notifications:
                     TextField("Dock app name", text: $automation.appName); Toggle("Show badge text", isOn: $automation.badgeCounter)
                     Button("Request Accessibility access") { let options = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary; _ = AXIsProcessTrustedWithOptions(options) }
@@ -60,7 +78,18 @@ struct EditorView: View {
                 }
             }
             HStack { Button("Delete", role: .destructive) { confirmDelete = true }; Spacer(); Button("Save & Refresh") { save() }.keyboardShortcut(.defaultAction) }
-        }.formStyle(.grouped).sheet(isPresented: $showAI) { AIView(path: $automation.scriptPath) }.confirmationDialog("Delete this automation?", isPresented: $confirmDelete) { Button("Delete", role: .destructive, action: delete) }
+        }.formStyle(.grouped).onAppear { if automation.kind == .usb { scanUSB() } }.sheet(isPresented: $showAI) { AIView(path: $automation.scriptPath) }.confirmationDialog("Delete this automation?", isPresented: $confirmDelete) { Button("Delete", role: .destructive, action: delete) }
+    }
+    private var usbChoices: [USBDevice] {
+        var choices = availableUSB
+        for device in automation.selectedDevices ?? [] where !choices.contains(where: { $0.id == device.id }) { choices.append(device) }
+        return choices
+    }
+    private func scanUSB() {
+        Task {
+            do { availableUSB = try await Task.detached { try USBScanner.scan() }.value; usbError = "" }
+            catch { usbError = "Could not scan USB devices: \(error.localizedDescription)" }
+        }
     }
 }
 struct AIView: View {
