@@ -4,13 +4,15 @@ import AppKit
 @MainActor final class Store: ObservableObject {
     @Published var automations: [Automation] = []
     @Published var results: [UUID: ResultState] = [:]
+    @Published var history = History()
     @Published var selected: UUID?
     @Published var message = ""
     private var items: [UUID: NSStatusItem] = [:]
+    private var popoverHandlers: [UUID: StatusPopoverHandler] = [:]
     private var tasks: [UUID: Task<Void, Never>] = [:]
     private let file: URL
     init() {
-        let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("HyperTray", isDirectory: true)
+        let dir = ProcessInfo.processInfo.environment["HYPERTRAY_DATA_DIR"].map { URL(fileURLWithPath: $0, isDirectory: true) } ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("HyperTray", isDirectory: true)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         file = dir.appendingPathComponent("automations.json")
         if let data = try? Data(contentsOf: file) { do { automations = try JSONDecoder().decode([Automation].self, from: data) } catch { message = "Could not read saved automations: \(error.localizedDescription)" } }
@@ -25,15 +27,24 @@ import AppKit
     func delete(_ id: UUID) { automations.removeAll { $0.id == id }; selected = automations.first?.id; save() }
     func refresh() {
         tasks.values.forEach { $0.cancel() }; tasks.removeAll()
+        for handler in popoverHandlers.values { handler.popover.close() }; popoverHandlers.removeAll()
         for item in items.values { NSStatusBar.system.removeStatusItem(item) }; items.removeAll()
         for a in automations where a.enabled {
             let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength); items[a.id] = item
+            if a.kind == .ping || a.kind == .sites {
+                let handler = StatusPopoverHandler(store: self, id: a.id)
+                popoverHandlers[a.id] = handler
+                item.button?.target = handler; item.button?.action = #selector(StatusPopoverHandler.toggle(_:))
+            }
             update(a, ResultState())
             tasks[a.id] = Task { [weak self] in
                 while !Task.isCancelled {
                     let result = await Task.detached { await Monitor.check(a) }.value
                     guard !Task.isCancelled, let self else { return }
-                    self.results[a.id] = result; self.update(a, result)
+                    self.results[a.id] = result
+                    if a.kind == .ping { self.history.recordPing(host: a.host, milliseconds: result.pingMilliseconds) }
+                    if a.kind == .sites { self.history.recordSites(result.siteChecks) }
+                    self.update(a, result)
                     try? await Task.sleep(nanoseconds: UInt64(max(a.kind == .script ? 30 : 4, min(a.interval, 86400)) * 1_000_000_000))
                 }
             }
@@ -46,6 +57,7 @@ import AppKit
         button.image = symbol
         button.contentTintColor = NSColor(hex: result.color ?? (result.good ? a.color : a.offColor))
         button.title = result.text.isEmpty ? "" : " " + result.text
+        guard a.kind != .ping && a.kind != .sites else { return }
         let menu = NSMenu(); let title = NSMenuItem(title: a.name, action: nil, keyEquivalent: ""); title.isEnabled = false; menu.addItem(title)
         for line in result.detail.components(separatedBy: .newlines) { let row = NSMenuItem(title: line, action: nil, keyEquivalent: ""); row.isEnabled = false; menu.addItem(row) }
         menu.addItem(.separator()); let open = NSMenuItem(title: "Open HyperTray", action: #selector(AppDelegate.showWindow), keyEquivalent: ""); open.target = NSApp.delegate; menu.addItem(open)
@@ -64,4 +76,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
     @objc func showWindow() { NSApp.activate(ignoringOtherApps: true); NSApp.windows.first?.makeKeyAndOrderFront(nil) }
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool { if !flag { showWindow() }; return true }
+}
+
+@MainActor final class StatusPopoverHandler: NSObject {
+    let popover = NSPopover()
+    init(store: Store, id: UUID) {
+        super.init()
+        popover.behavior = .transient
+        popover.contentViewController = NSHostingController(rootView: StatusPopover(id: id).environmentObject(store))
+    }
+    @objc func toggle(_ sender: NSStatusBarButton) {
+        if popover.isShown { popover.performClose(sender) }
+        else { popover.show(relativeTo: sender.bounds, of: sender, preferredEdge: .minY) }
+    }
 }

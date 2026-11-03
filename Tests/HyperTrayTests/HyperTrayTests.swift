@@ -51,4 +51,23 @@ final class HyperTrayTests: XCTestCase {
         XCTAssertNil(loaded.selectedDevices)
     }
 
+    func testHistoryWindowsAvailabilityAndUnreachablePing() throws {
+        let now = Date(timeIntervalSince1970: 100_000)
+        var history = History()
+        history.recordPing(host: "one", milliseconds: 5, at: now.addingTimeInterval(-901))
+        history.recordPing(host: "one", milliseconds: nil, at: now.addingTimeInterval(-30))
+        history.recordPing(host: "one", milliseconds: 10, at: now)
+        history.recordPing(host: "two", milliseconds: 20, at: now)
+        let samples = history.pingSamples(host: "one", at: now)
+        XCTAssertEqual(samples.count, 2)
+        XCTAssertNil(samples[0].milliseconds)
+        XCTAssertEqual(samples[1].milliseconds, 10)
+        history.recordSites([SiteCheck(url: "a", ok: false)], at: now.addingTimeInterval(-86401))
+        history.recordSites([SiteCheck(url: "a", ok: false), SiteCheck(url: "b", ok: true)], at: now.addingTimeInterval(-60))
+        history.recordSites([SiteCheck(url: "a", ok: true)], at: now)
+        XCTAssertEqual(history.availability(url: "a", at: now), 50)
+        XCTAssertEqual(history.availability(url: "b", at: now), 100)
+        XCTAssertNil(history.availability(url: "missing", at: now))
+    }
+
 }

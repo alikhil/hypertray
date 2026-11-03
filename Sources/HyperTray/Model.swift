@@ -49,9 +49,48 @@ struct ResultState {
     var good = false
     var icon: String? = nil
     var color: String? = nil
+    var pingMilliseconds: Double? = nil
+    var siteChecks: [SiteCheck] = []
 }
 
 struct USBDevice: Codable, Identifiable, Equatable {
     var id: String
     var name: String
+}
+
+struct SiteCheck: Equatable, Identifiable {
+    var id: String { url }
+    var url: String
+    var ok: Bool
+}
+struct PingSample: Identifiable {
+    let id = UUID()
+    let time: Date
+    let milliseconds: Double?
+}
+struct SiteSample {
+    let time: Date
+    let ok: Bool
+}
+struct History {
+    private(set) var pings: [String: [PingSample]] = [:]
+    private(set) var sites: [String: [SiteSample]] = [:]
+    mutating func recordPing(host: String, milliseconds: Double?, at now: Date = Date()) {
+        var samples = pings[host, default: []].filter { $0.time >= now.addingTimeInterval(-900) }
+        samples.append(PingSample(time: now, milliseconds: milliseconds))
+        pings[host] = samples
+    }
+    mutating func recordSites(_ checks: [SiteCheck], at now: Date = Date()) {
+        for check in checks {
+            var samples = sites[check.url, default: []].filter { $0.time >= now.addingTimeInterval(-86400) }
+            samples.append(SiteSample(time: now, ok: check.ok))
+            sites[check.url] = samples
+        }
+    }
+    func pingSamples(host: String, at now: Date = Date()) -> [PingSample] { pings[host, default: []].filter { $0.time >= now.addingTimeInterval(-900) } }
+    func availability(url: String, at now: Date = Date()) -> Double? {
+        let samples = sites[url, default: []].filter { $0.time >= now.addingTimeInterval(-86400) }
+        guard !samples.isEmpty else { return nil }
+        return 100 * Double(samples.filter(\.ok).count) / Double(samples.count)
+    }
 }
