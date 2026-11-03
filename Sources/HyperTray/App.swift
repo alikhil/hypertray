@@ -1,0 +1,67 @@
+import SwiftUI
+import AppKit
+
+@MainActor final class Store: ObservableObject {
+    @Published var automations: [Automation] = []
+    @Published var results: [UUID: ResultState] = [:]
+    @Published var selected: UUID?
+    @Published var message = ""
+    private var items: [UUID: NSStatusItem] = [:]
+    private var tasks: [UUID: Task<Void, Never>] = [:]
+    private let file: URL
+    init() {
+        let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("HyperTray", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        file = dir.appendingPathComponent("automations.json")
+        if let data = try? Data(contentsOf: file) { do { automations = try JSONDecoder().decode([Automation].self, from: data) } catch { message = "Could not read saved automations: \(error.localizedDescription)" } }
+        selected = automations.first?.id
+        refresh()
+    }
+    func save() {
+        do { try JSONEncoder.pretty.encode(automations).write(to: file, options: .atomic); message = "" } catch { message = "Could not save: \(error.localizedDescription)" }
+        refresh()
+    }
+    func add(_ kind: Kind) { let a = Automation(kind: kind); automations.append(a); selected = a.id; save() }
+    func delete(_ id: UUID) { automations.removeAll { $0.id == id }; selected = automations.first?.id; save() }
+    func refresh() {
+        tasks.values.forEach { $0.cancel() }; tasks.removeAll()
+        for item in items.values { NSStatusBar.system.removeStatusItem(item) }; items.removeAll()
+        for a in automations where a.enabled {
+            let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength); items[a.id] = item
+            update(a, ResultState())
+            tasks[a.id] = Task { [weak self] in
+                while !Task.isCancelled {
+                    let result = await Task.detached { await Monitor.check(a) }.value
+                    guard !Task.isCancelled, let self else { return }
+                    self.results[a.id] = result; self.update(a, result)
+                    try? await Task.sleep(nanoseconds: UInt64(max(30, min(a.interval, 86400)) * 1_000_000_000))
+                }
+            }
+        }
+    }
+    func update(_ a: Automation, _ result: ResultState) {
+        guard let item = items[a.id], let button = item.button else { return }
+        let symbol = result.icon.flatMap { NSImage(systemSymbolName: $0, accessibilityDescription: nil) } ?? NSImage(systemSymbolName: a.icon, accessibilityDescription: nil) ?? NSImage(systemSymbolName: a.kind.symbol, accessibilityDescription: nil)
+        symbol?.isTemplate = false
+        button.image = symbol
+        button.contentTintColor = NSColor(hex: result.color ?? (result.good ? a.color : a.offColor))
+        button.title = result.text.isEmpty ? "" : " " + result.text
+        let menu = NSMenu(); let title = NSMenuItem(title: a.name, action: nil, keyEquivalent: ""); title.isEnabled = false; menu.addItem(title)
+        for line in result.detail.components(separatedBy: .newlines) { let row = NSMenuItem(title: line, action: nil, keyEquivalent: ""); row.isEnabled = false; menu.addItem(row) }
+        menu.addItem(.separator()); let open = NSMenuItem(title: "Open HyperTray", action: #selector(AppDelegate.showWindow), keyEquivalent: ""); open.target = NSApp.delegate; menu.addItem(open)
+        item.menu = menu
+    }
+}
+extension JSONEncoder { static var pretty: JSONEncoder { let encoder = JSONEncoder(); encoder.outputFormatting = [.prettyPrinted, .sortedKeys]; return encoder } }
+extension NSColor { convenience init(hex: String) { let s = hex.trimmingCharacters(in: CharacterSet(charactersIn: "#")); let n = UInt64(s, radix: 16) ?? 0x8e8e93; self.init(srgbRed: CGFloat((n >> 16) & 255)/255, green: CGFloat((n >> 8) & 255)/255, blue: CGFloat(n & 255)/255, alpha: 1) } }
+
+@main struct HyperTrayApp: App {
+    @NSApplicationDelegateAdaptor(AppDelegate.self) var delegate
+    @StateObject var store = Store()
+    var body: some Scene { WindowGroup("HyperTray") { MainView().environmentObject(store).frame(minWidth: 760, minHeight: 520) }.commands { CommandGroup(replacing: .newItem) {} } }
+}
+final class AppDelegate: NSObject, NSApplicationDelegate {
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
+    @objc func showWindow() { NSApp.activate(ignoringOtherApps: true); NSApp.windows.first?.makeKeyAndOrderFront(nil) }
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool { if !flag { showWindow() }; return true }
+}
