@@ -123,6 +123,7 @@ struct HomeView: View {
     }
 }
 struct EditorView: View {
+    @EnvironmentObject private var store: Store
     @Binding var automation: Automation
     let result: ResultState?
     @Binding var openAI: Bool
@@ -134,10 +135,12 @@ struct EditorView: View {
     @State private var showAI = false
     @State private var showIcons = false
     @State private var confirmDelete = false
+    @State private var siteRows: [SiteRow]
+    @State private var validationMessage: String?
     @State private var availableUSB: [USBDevice] = []
     @State private var usbError = ""
     init(automation: Binding<Automation>, result: ResultState?, openAI: Binding<Bool>, isNew: Bool, save: @escaping () -> Void, back: @escaping () -> Void, delete: @escaping () -> Void) {
-        _automation = automation; self.result = result; _openAI = openAI; self.isNew = isNew; self.save = save; self.back = back; self.delete = delete; _draft = State(initialValue: automation.wrappedValue)
+        _automation = automation; self.result = result; _openAI = openAI; self.isNew = isNew; self.save = save; self.back = back; self.delete = delete; _draft = State(initialValue: automation.wrappedValue); _siteRows = State(initialValue: automation.wrappedValue.sites.components(separatedBy: .newlines).filter { !$0.isEmpty }.map { SiteRow(value: $0) })
     }
     var body: some View {
         VStack(spacing: 0) {
@@ -145,7 +148,7 @@ struct EditorView: View {
                 Button(action: back) { Glyph(name: "chevron-left", size: 18).padding(7) }.buttonStyle(.bordered).clipShape(Circle()).help("Automations")
                 Text(isNew ? "New Automation" : "Edit Automation").font(.title3.weight(.semibold)); Spacer()
                 Text("Enabled").foregroundStyle(.secondary); Toggle("Enabled", isOn: $draft.enabled).labelsHidden().toggleStyle(.switch).controlSize(.small)
-                Button("Save") { automation = draft; save() }.buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
+                Button("Save") { saveDraft() }.buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
             }.padding(.horizontal, 20).padding(.vertical, 12)
             Divider()
             ScrollView {
@@ -177,6 +180,18 @@ struct EditorView: View {
         .sheet(isPresented: $showAI) { AIView(path: $draft.scriptPath) }
         .sheet(isPresented: $showIcons) { IconPicker(selection: $draft.icon) }
         .confirmationDialog("Delete this automation?", isPresented: $confirmDelete) { Button("Delete", role: .destructive, action: delete) }
+        .alert("Check websites", isPresented: Binding(get: { validationMessage != nil }, set: { if !$0 { validationMessage = nil } })) { Button("OK") { validationMessage = nil } } message: { Text(validationMessage ?? "") }
+    }
+    private func saveDraft() {
+        if draft.kind == .sites {
+            do {
+                let normalized = try SiteInput.normalize(siteRows.map(\.value))
+                draft.sites = normalized.joined(separator: "\n")
+                siteRows = normalized.map { SiteRow(value: $0) }
+            } catch { validationMessage = error.localizedDescription; return }
+        }
+        automation = draft
+        save()
     }
     private func section<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
         VStack(alignment: .leading, spacing: 12) { Text(title).font(.headline); VStack(spacing: 0, content: content).padding(16).frame(maxWidth: .infinity, alignment: .leading).background(panelColor, in: RoundedRectangle(cornerRadius: 12)) }
@@ -194,9 +209,41 @@ struct EditorView: View {
                 if draft.thresholdMode { settingRow("Threshold (ms)") { TextField("Threshold", value: $draft.threshold, format: .number).textFieldStyle(.roundedBorder).frame(width: 100) } }
                 settingRow("Refresh interval (seconds)") { TextField("Interval", value: $draft.interval, format: .number).textFieldStyle(.roundedBorder).frame(width: 100) }
             }
+            if !isNew {
+                section("Latency (last 15 minutes)") {
+                    PingDetails(samples: store.history.pingSamples(host: automation.host), color: Color(nsColor: NSColor(hex: draft.color)), threshold: draft.thresholdMode ? draft.threshold : nil)
+                }
+            }
         case .sites:
-            section("Monitored Sites") {
-                VStack(alignment: .leading, spacing: 10) { Text("Add up to six URLs, one per line.").font(.caption).foregroundStyle(.secondary); TextEditor(text: $draft.sites).font(.body).frame(height: 90).scrollContentBackground(.hidden).padding(8).background(.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 6)); settingRow("Refresh interval (seconds)") { TextField("Interval", value: $draft.interval, format: .number).textFieldStyle(.roundedBorder).frame(width: 100) } }
+            section("Websites (\(siteRows.count)/\(SiteInput.maximum))") {
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("The icon shows how many of these sites respond.").font(.caption).foregroundStyle(.secondary)
+                    if siteRows.isEmpty { Text("No sites added").font(.callout.weight(.medium)); Text("Add a website URL to start checking its availability.").font(.caption).foregroundStyle(.secondary) }
+                    ForEach($siteRows) { $row in
+                        HStack {
+                            Glyph(name: "globe", size: 16).foregroundStyle(.secondary)
+                            TextField("https://example.com", text: $row.value).textFieldStyle(.roundedBorder)
+                            Button { siteRows.removeAll { $0.id == row.id } } label: { Glyph(name: "trash-2", size: 16) }.buttonStyle(.borderless).help("Remove website")
+                        }
+                    }
+                    Button { siteRows.append(SiteRow(value: "")) } label: { HStack { Glyph(name: "plus", size: 14); Text("Add Site") } }.disabled(siteRows.count >= SiteInput.maximum)
+                    if siteRows.count >= SiteInput.maximum { Text("Site limit reached.").font(.caption).foregroundStyle(.secondary) }
+                    settingRow("Refresh interval (seconds)") { TextField("Interval", value: $draft.interval, format: .number).textFieldStyle(.roundedBorder).frame(width: 100) }
+                }
+            }
+            if !isNew, let checks = result?.siteChecks, !checks.isEmpty {
+                section("Uptime (last 24 hours)") {
+                    VStack(spacing: 10) {
+                        ForEach(checks) { check in
+                            HStack {
+                                Glyph(name: "globe", size: 16).foregroundStyle(check.ok ? Color.green : Color.secondary)
+                                Text(check.url).lineLimit(1); Spacer()
+                                Text(store.history.availability(url: check.url).map { String(format: "%.1f%%", $0) } ?? "—").monospacedDigit().foregroundStyle(.secondary)
+                                Text(check.ok ? "Up" : "Down").font(.caption.weight(.semibold)).foregroundStyle(check.ok ? Color.green : Color.secondary)
+                            }
+                        }
+                    }
+                }
             }
         case .usb:
             section("Monitored Devices (\((draft.selectedDevices ?? []).count))") {

@@ -184,4 +184,12 @@ final class HyperTrayTests: XCTestCase {
         XCTAssertTrue(unchanged.changed.isEmpty); XCTAssertTrue(unchanged.removed.isEmpty)
     }
 
+    func testSiteInputNormalizesAndValidatesWebsites() throws {
+        XCTAssertEqual(try SiteInput.normalize([" example.com ", "https://example.com/", "http://example.org/path", " "]), ["https://example.com/", "http://example.org/path"])
+        XCTAssertThrowsError(try SiteInput.normalize(["ftp://example.com"]))
+        XCTAssertThrowsError(try SiteInput.normalize(["https://bad host"]))
+        XCTAssertThrowsError(try SiteInput.normalize(["."]))
+        XCTAssertThrowsError(try SiteInput.normalize((1...7).map { "https://site\($0).example" }))
+    }
+
 }

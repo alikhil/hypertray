@@ -9,17 +9,8 @@ struct StatusPopover: View {
                 Text(automation.name).font(.headline)
                 if automation.kind == .ping {
                     let samples = store.history.pingSamples(host: automation.host)
-                    let values = samples.compactMap(\.milliseconds)
                     Text(store.results[id]?.detail ?? automation.host).font(.caption).foregroundStyle(.secondary)
-                    PingChart(samples: samples, color: Color(nsColor: NSColor(hex: automation.color)), threshold: automation.thresholdMode ? automation.threshold : nil)
-                        .frame(height: 100)
-                    HStack {
-                        metric("Now", samples.last?.milliseconds)
-                        metric("Min", values.min())
-                        metric("Avg", values.isEmpty ? nil : values.reduce(0, +) / Double(values.count))
-                        metric("Max", values.max())
-                    }
-                    Text("Last 15 minutes · gaps indicate missed replies").font(.caption2).foregroundStyle(.secondary)
+                    PingDetails(samples: samples, color: Color(nsColor: NSColor(hex: automation.color)), threshold: automation.thresholdMode ? automation.threshold : nil)
                 } else if automation.kind == .usb {
                     let checks = store.results[id]?.deviceChecks ?? []
                     Text(store.results[id]?.summary ?? store.results[id]?.detail ?? "No devices selected").font(.caption).foregroundStyle(.secondary)
@@ -44,6 +35,24 @@ struct StatusPopover: View {
             } else { Text("Automation not found") }
         }.padding(16).frame(width: 320, alignment: .leading)
     }
+ }
+struct PingDetails: View {
+    let samples: [PingSample]
+    let color: Color
+    let threshold: Double?
+    var body: some View {
+        let values = samples.compactMap(\.milliseconds)
+        VStack(alignment: .leading, spacing: 10) {
+            PingChart(samples: samples, color: color, threshold: threshold).frame(height: 100)
+            HStack {
+                metric("Now", samples.last?.milliseconds)
+                metric("Min", values.min())
+                metric("Avg", values.isEmpty ? nil : values.reduce(0, +) / Double(values.count))
+                metric("Max", values.max())
+            }
+            Text("Last 15 minutes · gaps indicate missed replies").font(.caption2).foregroundStyle(.secondary)
+        }
+    }
     private func metric(_ title: String, _ value: Double?) -> some View {
         VStack(alignment: .leading) {
             Text(title).foregroundStyle(.secondary)
@@ -51,6 +60,7 @@ struct StatusPopover: View {
         }.font(.caption).frame(maxWidth: .infinity, alignment: .leading)
     }
 }
+
 struct PingChart: View {
     let samples: [PingSample]
     let color: Color
