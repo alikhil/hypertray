@@ -265,6 +265,16 @@ final class HyperTrayTests: XCTestCase {
         XCTAssertTrue(unchanged.changed.isEmpty); XCTAssertTrue(unchanged.removed.isEmpty)
     }
 
+    func testPingAndSiteTicksAlignAcrossDifferentStartTimes() {
+        let pingFirst = ScheduleDiff.alignedDelay(interval: 15, kind: .ping, elapsedSinceStart: 2)
+        let pingLater = ScheduleDiff.alignedDelay(interval: 15, kind: .ping, elapsedSinceStart: 8)
+        XCTAssertEqual(2 + pingFirst, 15)
+        XCTAssertEqual(8 + pingLater, 15)
+        XCTAssertEqual(ScheduleDiff.alignedDelay(interval: 30, kind: .sites, elapsedSinceStart: 31), 29)
+        XCTAssertEqual(ScheduleDiff.alignedDelay(interval: 15, kind: .ping, elapsedSinceStart: 15), 15)
+        XCTAssertEqual(ScheduleDiff.alignedDelay(interval: .nan, kind: .ping, elapsedSinceStart: 1), 3)
+    }
+
     func testSiteInputNormalizesAndValidatesWebsites() throws {
         XCTAssertEqual(try SiteInput.normalize([" example.com ", "https://example.com/", "http://example.org/path", " "]), ["https://example.com/", "http://example.org/path"])
         XCTAssertThrowsError(try SiteInput.normalize(["ftp://example.com"]))

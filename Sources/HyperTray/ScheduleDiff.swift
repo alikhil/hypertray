@@ -6,10 +6,21 @@ struct ScheduleDiff {
     let changed: Set<UUID>
 
     static func delay(interval: Double, kind: Kind, elapsed: Double) -> Double {
+        let clamped = normalizedInterval(interval, kind: kind)
+        return max(0, clamped - (elapsed.isFinite ? max(0, elapsed) : 0))
+    }
+
+    /// Time until the next application-wide tick, after the immediate first probe.
+    static func alignedDelay(interval: Double, kind: Kind, elapsedSinceStart: Double) -> Double {
+        let period = normalizedInterval(interval, kind: kind)
+        let elapsed = elapsedSinceStart.isFinite ? max(0, elapsedSinceStart) : 0
+        return period - elapsed.truncatingRemainder(dividingBy: period)
+    }
+
+    private static func normalizedInterval(_ interval: Double, kind: Kind) -> Double {
         let minimum = kind == .script ? 30.0 : 4.0
         let requested = interval.isFinite ? interval : minimum
-        let clamped = max(minimum, min(requested, 86_400))
-        return max(0, clamped - (elapsed.isFinite ? max(0, elapsed) : 0))
+        return max(minimum, min(requested, 86_400))
     }
 
     init(current: [UUID: Automation], desired: [UUID: Automation]) {

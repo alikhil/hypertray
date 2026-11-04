@@ -13,6 +13,7 @@ import AppKit
     private var scheduled: [UUID: Automation] = [:]
     private var retiring: [UUID: Task<Void, Never>] = [:]
     private var retirementTokens: [UUID: UUID] = [:]
+    private let scheduleStart = ProcessInfo.processInfo.systemUptime
     private let repository: ConfigurationRepository
     init() {
         let dir = ProcessInfo.processInfo.environment["HYPERTRAY_DATA_DIR"].map { URL(fileURLWithPath: $0, isDirectory: true) } ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("HyperTray", isDirectory: true)
@@ -85,8 +86,13 @@ import AppKit
                     if automation.kind == .ping { self.history.recordPing(host: automation.host, milliseconds: result.pingMilliseconds, probeID: result.pingProbeID) }
                     if automation.kind == .sites { self.history.recordSites(result.siteChecks) }
                     self.update(automation, result)
-                    let elapsed = ProcessInfo.processInfo.systemUptime - started
-                    let delay = ScheduleDiff.delay(interval: automation.interval, kind: automation.kind, elapsed: elapsed)
+                    let now = ProcessInfo.processInfo.systemUptime
+                    let delay: Double
+                    if automation.kind == .ping || automation.kind == .sites {
+                        delay = ScheduleDiff.alignedDelay(interval: automation.interval, kind: automation.kind, elapsedSinceStart: now - self.scheduleStart)
+                    } else {
+                        delay = ScheduleDiff.delay(interval: automation.interval, kind: automation.kind, elapsed: now - started)
+                    }
                     try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
                 }
             }
