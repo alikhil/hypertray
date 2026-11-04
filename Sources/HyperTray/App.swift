@@ -155,7 +155,11 @@ extension NSColor { convenience init(hex: String) { let s = hex.trimmingCharacte
 }
 final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
-    @objc func showWindow() { NSApp.activate(ignoringOtherApps: true); NSApp.windows.first?.makeKeyAndOrderFront(nil) }
+    @objc func showWindow() {
+        NSApp.activate(ignoringOtherApps: true)
+        let window = NSApp.windows.first { $0.title == "HyperTray" && $0.canBecomeKey } ?? NSApp.windows.first { $0.canBecomeKey }
+        window?.makeKeyAndOrderFront(nil)
+    }
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool { if !flag { showWindow() }; return true }
 }
 

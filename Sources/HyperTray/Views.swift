@@ -34,6 +34,7 @@ struct MainView: View {
                 } else { HomeView(create: { beginCreation($0) }, createWithAI: { beginCreation(.script); openAI = true }) }
             }.frame(maxWidth: .infinity, maxHeight: .infinity)
         }.background(pageColor)
+        .onChange(of: store.selected) { selection in if selection != nil { creation = nil } }
         .sheet(item: $importPreview) { preview in
             ImportPreviewView(preview: preview, existing: store.automations) { paused in
                 do {
