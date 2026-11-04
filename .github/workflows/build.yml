@@ -13,5 +13,20 @@ jobs:
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
-      - name: Build HyperTray
-        run: swift build -c release
+      - name: Build and package HyperTray
+        run: ./scripts/build-app.sh
+      - name: Verify app bundle metadata and embedded updater
+        run: |
+          APP=".build-app/HyperTray.app"
+          plutil -lint "$APP/Contents/Info.plist"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$APP/Contents/Info.plist")" = "com.alikhil.hypertray"
+          test -d "$APP/Contents/Frameworks/Sparkle.framework"
+          test -f "$APP/Contents/Resources/Credits.html"
+          codesign --verify --deep --strict "$APP"
+      - name: Save packaged app
+        uses: actions/upload-artifact@v4
+        with:
+          name: HyperTray-macos-${{ github.sha }}
+          path: .build-app/HyperTray.app
+          if-no-files-found: error
+          retention-days: 7
