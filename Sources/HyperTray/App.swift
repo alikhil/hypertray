@@ -19,7 +19,6 @@ import AppKit
         repository = ConfigurationRepository(file: dir.appendingPathComponent("automations.json"))
         do { automations = try repository.load() }
         catch { message = "Could not read saved automations: \(error.localizedDescription). Your existing file has not been changed." }
-        selected = automations.first?.id
         refresh()
     }
     @discardableResult func saveAutomation(_ automation: Automation) -> Bool {
@@ -38,7 +37,7 @@ import AppKit
     func delete(_ id: UUID) {
         do {
             try commit(automations.filter { $0.id != id })
-            selected = automations.first?.id
+            selected = nil
         } catch { message = "Could not delete: \(error.localizedDescription)" }
     }
     private func commit(_ updated: [Automation]) throws {
@@ -68,6 +67,7 @@ import AppKit
                 let handler = StatusPopoverHandler(store: self, id: id)
                 popoverHandlers[id] = handler
                 item.button?.target = handler; item.button?.action = #selector(StatusPopoverHandler.toggle(_:))
+                item.button?.sendAction(on: [.leftMouseUp, .rightMouseUp])
             }
             update(automation, ResultState())
             let previous = retiring.removeValue(forKey: id)
@@ -104,6 +104,25 @@ import AppKit
             self.retirementTokens.removeValue(forKey: id)
         }
     }
+    func refreshNow() {
+        for id in Array(scheduled.keys) {
+            retireMonitor(id)
+            popoverHandlers.removeValue(forKey: id)?.popover.close()
+            if let item = items.removeValue(forKey: id) { NSStatusBar.system.removeStatusItem(item) }
+            scheduled.removeValue(forKey: id)
+        }
+        refresh()
+    }
+    func openAutomation(_ id: UUID) {
+        guard automations.contains(where: { $0.id == id }) else { return }
+        selected = id
+        (NSApp.delegate as? AppDelegate)?.showWindow()
+    }
+    func pauseAutomation(_ id: UUID) {
+        guard var automation = automations.first(where: { $0.id == id }) else { return }
+        automation.enabled = false
+        saveAutomation(automation)
+    }
     func update(_ a: Automation, _ result: ResultState) {
         guard let item = items[a.id], let button = item.button else { return }
         let presentation = TrayPresentation.make(automation: a, result: result)
@@ -112,6 +131,7 @@ import AppKit
         button.image = symbol
         button.contentTintColor = presentation.tint.map { NSColor(hex: $0) }
         button.title = presentation.title.isEmpty ? "" : (symbol == nil ? presentation.title : " " + presentation.title)
+        button.toolTip = "\(a.name) — \(result.summary ?? result.detail)"
         guard a.kind != .ping && a.kind != .sites && a.kind != .usb else { return }
         let menu = NSMenu(); let title = NSMenuItem(title: a.name, action: nil, keyEquivalent: ""); title.isEnabled = false; menu.addItem(title)
         for line in result.detail.components(separatedBy: .newlines) { let row = NSMenuItem(title: line, action: nil, keyEquivalent: ""); row.isEnabled = false; menu.addItem(row) }
@@ -141,13 +161,57 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
 @MainActor final class StatusPopoverHandler: NSObject {
     let popover = NSPopover()
+    private weak var store: Store?
+    private let id: UUID
     init(store: Store, id: UUID) {
+        self.store = store
+        self.id = id
         super.init()
         popover.behavior = .transient
         popover.contentViewController = NSHostingController(rootView: StatusPopover(id: id).environmentObject(store))
     }
     @objc func toggle(_ sender: NSStatusBarButton) {
+        if NSApp.currentEvent?.type == .rightMouseUp {
+            popover.performClose(sender)
+            contextMenu().popUp(positioning: nil, at: NSPoint(x: 0, y: sender.bounds.height), in: sender)
+            return
+        }
         if popover.isShown { popover.performClose(sender) }
         else { popover.show(relativeTo: sender.bounds, of: sender, preferredEdge: .minY) }
     }
+    private func contextMenu() -> NSMenu {
+        let menu = NSMenu()
+        guard let store, let automation = store.automations.first(where: { $0.id == id }) else { return menu }
+        let heading = NSMenuItem(title: automation.name, action: nil, keyEquivalent: "")
+        heading.isEnabled = false; menu.addItem(heading)
+        menu.addItem(.separator())
+        let detail = store.results[id]?.detail ?? "Waiting for first check"
+        for line in detail.components(separatedBy: .newlines) where !line.isEmpty {
+            let item = NSMenuItem(title: line, action: nil, keyEquivalent: "")
+            item.isEnabled = false; menu.addItem(item)
+        }
+        menu.addItem(.separator())
+        let detailTitle: String
+        switch automation.kind {
+        case .ping: detailTitle = "Open latency graph (15 min)"
+        case .sites: detailTitle = "Open uptime details"
+        case .usb: detailTitle = "Open device list"
+        default: detailTitle = "Open in HyperTray"
+        }
+        addItem(detailTitle, action: #selector(openAutomation), to: menu)
+        addItem("Open in HyperTray", action: #selector(openAutomation), to: menu)
+        addItem("Refresh Now", action: #selector(refreshNow), to: menu)
+        addItem("Pause", action: #selector(pauseAutomation), to: menu)
+        menu.addItem(.separator())
+        let quit = NSMenuItem(title: "Quit HyperTray", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "")
+        quit.target = NSApp; menu.addItem(quit)
+        return menu
+    }
+    private func addItem(_ title: String, action: Selector, to menu: NSMenu) {
+        let item = NSMenuItem(title: title, action: action, keyEquivalent: "")
+        item.target = self; menu.addItem(item)
+    }
+    @objc private func openAutomation() { store?.openAutomation(id) }
+    @objc private func refreshNow() { store?.refreshNow() }
+    @objc private func pauseAutomation() { store?.pauseAutomation(id) }
 }
