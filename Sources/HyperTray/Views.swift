@@ -546,7 +546,7 @@ struct AIView: View {
         requestTask = Task {
             let worker = Task.detached {
                 // A login shell locates CLI installations configured in the user's PATH.
-                let command = chosen == "claude" ? "exec claude -p --tools ''" : "exec codex exec --skip-git-repo-check --sandbox read-only -"
+                let command = chosen == "claude" ? "exec claude -p --tools '' --disallowedTools 'mcp__*'" : "exec codex exec --skip-git-repo-check --sandbox read-only -"
                 return try runProcess("/bin/zsh", ["-lc", command], timeout: 180, input: request, shouldCancel: { Task.isCancelled })
             }
             do {
