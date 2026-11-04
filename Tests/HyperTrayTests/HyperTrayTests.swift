@@ -174,6 +174,22 @@ final class HyperTrayTests: XCTestCase {
         XCTAssertEqual(Lucide.canonical("cable.connector"), "usb")
     }
 
+    func testStatusIconRetainsExplicitColorAndTemplateFallback() throws {
+        let icon = try XCTUnwrap(Lucide.statusImage("sun", color: NSColor(hex: "#FF9500")))
+        XCTAssertFalse(icon.isTemplate)
+        XCTAssertEqual(icon.size, NSSize(width: 20, height: 20))
+        let bitmap = try XCTUnwrap(NSBitmapImageRep(data: try XCTUnwrap(icon.tiffRepresentation)))
+        var foundOrange = false
+        for y in 0..<bitmap.pixelsHigh {
+            for x in 0..<bitmap.pixelsWide {
+                guard let color = bitmap.colorAt(x: x, y: y)?.usingColorSpace(.deviceRGB), color.alphaComponent > 0.8 else { continue }
+                if color.redComponent > 0.9 && color.greenComponent > 0.45 && color.greenComponent < 0.7 && color.blueComponent < 0.1 { foundOrange = true }
+            }
+        }
+        XCTAssertTrue(foundOrange)
+        XCTAssertTrue(try XCTUnwrap(Lucide.statusImage("sun", color: nil)).isTemplate)
+    }
+
     func testOriginalScriptColorFormats() {
         XCTAssertEqual(normalizeScriptColor("#abc"), "#AABBCC")
         XCTAssertEqual(normalizeScriptColor("rgb(10, 20, 300)"), "#0A14FF")

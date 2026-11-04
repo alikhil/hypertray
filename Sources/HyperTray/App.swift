@@ -159,11 +159,12 @@ import AppKit
     func update(_ a: Automation, _ result: ResultState) {
         guard let item = items[a.id], let button = item.button else { return }
         let presentation = TrayPresentation.make(automation: a, result: result)
-        let symbol = presentation.icon.flatMap { Lucide.image($0) }
-        symbol?.isTemplate = true
+        let symbol = presentation.icon.flatMap { Lucide.statusImage($0, color: presentation.tint.map { NSColor(hex: $0) }) }
         button.image = symbol
-        button.contentTintColor = presentation.tint.map { NSColor(hex: $0) }
-        button.title = presentation.title.isEmpty ? "" : (symbol == nil ? presentation.title : " " + presentation.title)
+        button.contentTintColor = nil
+        let statusTitle = presentation.title.isEmpty ? "" : (symbol == nil ? presentation.title : " " + presentation.title)
+        button.font = NSFont.monospacedDigitSystemFont(ofSize: NSFont.systemFontSize, weight: .regular)
+        button.title = statusTitle
         button.toolTip = "\(a.name) — \(result.summary ?? result.detail)"
         guard a.kind != .ping && a.kind != .sites && a.kind != .usb else { return }
         if a.kind == .script {

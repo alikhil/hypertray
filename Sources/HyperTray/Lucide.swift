@@ -29,6 +29,26 @@ enum Lucide {
         if let image { imageCache.setObject(image, forKey: key) }
         return image
     }
+
+    /// Status items need a real coloured image; template tinting can also affect
+    /// the adjacent title and is not reliable against the menu bar's appearance.
+    static func statusImage(_ name: String, color: NSColor?) -> NSImage? {
+        guard let source = image(name) else { return nil }
+        guard let color else { return source }
+        let size = NSSize(width: 20, height: 20)
+        let image = NSImage(size: size, flipped: false) { rect in
+            guard let context = NSGraphicsContext.current?.cgContext else { return false }
+            context.beginTransparencyLayer(auxiliaryInfo: nil)
+            let inset = rect.width * (1.5 / 18)
+            source.draw(in: rect.insetBy(dx: inset, dy: inset), from: .zero, operation: .sourceOver, fraction: 1)
+            color.setFill()
+            rect.fill(using: .sourceIn)
+            context.endTransparencyLayer()
+            return true
+        }
+        image.isTemplate = false
+        return image
+    }
 }
 struct Glyph: View {
     let name: String
