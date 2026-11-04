@@ -4,46 +4,80 @@ import ApplicationServices
 import Darwin
 
 func runProcess(_ executable: String, _ arguments: [String], timeout: TimeInterval = 5, input: String? = nil, maxOutput: Int = 1_048_576, allowNonzeroWithOutput: Bool = false, shouldCancel: () -> Bool = { false }) throws -> String {
-    let process = Process(); process.executableURL = URL(fileURLWithPath: executable); process.arguments = arguments
     let outputURL = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-    FileManager.default.createFile(atPath: outputURL.path, contents: nil, attributes: [.posixPermissions: 0o600])
     let errorURL = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-    FileManager.default.createFile(atPath: errorURL.path, contents: nil, attributes: [.posixPermissions: 0o600])
-    let outputFile = try FileHandle(forWritingTo: outputURL)
-    let errorFile = try FileHandle(forWritingTo: errorURL)
-    defer { try? outputFile.close(); try? errorFile.close(); try? FileManager.default.removeItem(at: outputURL); try? FileManager.default.removeItem(at: errorURL) }
-    // A file avoids blocking the child if it produces more than a pipe buffer.
-    process.standardOutput = outputFile; process.standardError = errorFile
     let inputURL = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: outputURL); try? FileManager.default.removeItem(at: errorURL); try? FileManager.default.removeItem(at: inputURL) }
+    guard FileManager.default.createFile(atPath: outputURL.path, contents: nil, attributes: [.posixPermissions: 0o600]),
+          FileManager.default.createFile(atPath: errorURL.path, contents: nil, attributes: [.posixPermissions: 0o600]) else {
+        throw NSError(domain: "HyperTray", code: 4, userInfo: [NSLocalizedDescriptionKey: "Could not prepare command output."])
+    }
+    let outputFile = try FileHandle(forWritingTo: outputURL)
+    defer { try? outputFile.close() }
+    let errorFile = try FileHandle(forWritingTo: errorURL)
+    defer { try? errorFile.close() }
     var inputFile: FileHandle?
-    defer { try? inputFile?.close(); try? FileManager.default.removeItem(at: inputURL) }
+    defer { try? inputFile?.close() }
     if let input {
         guard FileManager.default.createFile(atPath: inputURL.path, contents: Data(input.utf8), attributes: [.posixPermissions: 0o600]) else {
             throw NSError(domain: "HyperTray", code: 4, userInfo: [NSLocalizedDescriptionKey: "Could not prepare command input."])
         }
         inputFile = try FileHandle(forReadingFrom: inputURL)
-        process.standardInput = inputFile
+    } else { inputFile = try FileHandle(forReadingFrom: URL(fileURLWithPath: "/dev/null")) }
+
+    // A separate process group lets cancellation stop the CLI or script and its children.
+    var actions: posix_spawn_file_actions_t?; var attributes: posix_spawnattr_t?
+    var errorCode = posix_spawn_file_actions_init(&actions)
+    guard errorCode == 0 else { throw NSError(domain: NSPOSIXErrorDomain, code: Int(errorCode)) }
+    defer { posix_spawn_file_actions_destroy(&actions) }
+    errorCode = posix_spawnattr_init(&attributes)
+    guard errorCode == 0 else { throw NSError(domain: NSPOSIXErrorDomain, code: Int(errorCode)) }
+    defer { posix_spawnattr_destroy(&attributes) }
+    for (source, target) in [(inputFile!.fileDescriptor, STDIN_FILENO), (outputFile.fileDescriptor, STDOUT_FILENO), (errorFile.fileDescriptor, STDERR_FILENO)] {
+        errorCode = posix_spawn_file_actions_adddup2(&actions, source, target)
+        guard errorCode == 0 else { throw NSError(domain: NSPOSIXErrorDomain, code: Int(errorCode)) }
     }
-    try process.run()
-    let deadline = Date().addingTimeInterval(timeout)
-    while process.isRunning && Date() < deadline && !shouldCancel() { Thread.sleep(forTimeInterval: 0.05) }
-    if process.isRunning {
+    errorCode = posix_spawnattr_setflags(&attributes, Int16(POSIX_SPAWN_SETPGROUP))
+    guard errorCode == 0 else { throw NSError(domain: NSPOSIXErrorDomain, code: Int(errorCode)) }
+    errorCode = posix_spawnattr_setpgroup(&attributes, 0)
+    guard errorCode == 0 else { throw NSError(domain: NSPOSIXErrorDomain, code: Int(errorCode)) }
+    let argv = ([executable] + arguments).map { strdup($0) } + [nil]
+    defer { for pointer in argv { free(pointer) } }
+    let environment = ProcessInfo.processInfo.environment.map { strdup("\($0.key)=\($0.value)") } + [nil]
+    defer { for pointer in environment { free(pointer) } }
+    var pid: pid_t = 0
+    errorCode = argv.withUnsafeBufferPointer { buffer in
+        environment.withUnsafeBufferPointer { env in
+            posix_spawn(&pid, executable, &actions, &attributes, UnsafeMutablePointer(mutating: buffer.baseAddress!), UnsafeMutablePointer(mutating: env.baseAddress!))
+        }
+    }
+    guard errorCode == 0 else { throw NSError(domain: NSPOSIXErrorDomain, code: Int(errorCode)) }
+    let deadline = ProcessInfo.processInfo.systemUptime + timeout
+    var status: Int32 = 0
+    while true {
+        let waited = waitpid(pid, &status, WNOHANG)
+        if waited == pid { break }
+        if waited < 0 && errno != EINTR { throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno)) }
         let cancelled = shouldCancel()
-        _ = Darwin.kill(process.processIdentifier, SIGKILL)
-        process.waitUntilExit()
-        if cancelled { throw CancellationError() }
-        throw NSError(domain: "HyperTray", code: 2, userInfo: [NSLocalizedDescriptionKey: "Command timed out."])
+        if cancelled || ProcessInfo.processInfo.systemUptime >= deadline {
+            _ = Darwin.kill(-pid, SIGKILL)
+            while waitpid(pid, &status, 0) < 0 && errno == EINTR {}
+            if cancelled { throw CancellationError() }
+            throw NSError(domain: "HyperTray", code: 2, userInfo: [NSLocalizedDescriptionKey: "Command timed out."])
+        }
+        Thread.sleep(forTimeInterval: 0.05)
     }
-    process.waitUntilExit(); try outputFile.synchronize()
+    let terminationStatus = (status & 0x7f) == 0 ? (status >> 8) & 0xff : 128 + (status & 0x7f)
+    try outputFile.synchronize()
     let data = try Data(contentsOf: outputURL)
     guard data.count <= maxOutput else { throw NSError(domain: "HyperTray", code: 3, userInfo: [NSLocalizedDescriptionKey: "Command output is too large."]) }
     let text = String(decoding: data, as: UTF8.self)
-    if process.terminationStatus != 0 && !(allowNonzeroWithOutput && !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty) {
+    if terminationStatus != 0 && !(allowNonzeroWithOutput && !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty) {
         try? errorFile.synchronize()
         let errorData = (try? Data(contentsOf: errorURL)) ?? Data()
         let lines = String(decoding: errorData.suffix(2048), as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
-        let description = lines.isEmpty ? "Command failed (exit \(process.terminationStatus))." : "Command failed (exit \(process.terminationStatus)): \(lines)"
-        throw NSError(domain: "HyperTray", code: Int(process.terminationStatus), userInfo: [NSLocalizedDescriptionKey: description])
+        let description = lines.isEmpty ? "Command failed (exit \(terminationStatus))." : "Command failed (exit \(terminationStatus)): \(lines)"
+        throw NSError(domain: "HyperTray", code: Int(terminationStatus), userInfo: [NSLocalizedDescriptionKey: description])
     }
     return text
 }

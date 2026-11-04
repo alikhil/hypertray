@@ -38,6 +38,14 @@ final class HyperTrayTests: XCTestCase {
         XCTAssertEqual(try runProcess("/bin/bash", ["-c", "echo ok; exit 3"], allowNonzeroWithOutput: true).trimmingCharacters(in: .whitespacesAndNewlines), "ok")
     }
 
+    func testTimedOutProcessStopsItsChildren() throws {
+        let marker = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: marker) }
+        XCTAssertThrowsError(try runProcess("/bin/bash", ["-c", "(sleep 1; printf done > \"$1\") & wait", "hypertray-test", marker.path], timeout: 0.2))
+        Thread.sleep(forTimeInterval: 1.2)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: marker.path))
+    }
+
     func testLiveUSBScanWhenRequested() throws {
         guard ProcessInfo.processInfo.environment["HYPERTRAY_TEST_LIVE_USB"] == "1" else { throw XCTSkip("Live USB registry access is opt-in") }
         let devices = try USBScanner.scan()
