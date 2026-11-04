@@ -3,6 +3,33 @@ import SwiftUI
 @testable import HyperTray
 
 final class HyperTrayTests: XCTestCase {
+    @MainActor func testStatusPopoverJoinsFullScreenSpaces() {
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 100, height: 100), styleMask: [.borderless], backing: .buffered, defer: false)
+        let observer = StatusPopoverWindowConfigurator.WindowObserver(frame: .zero)
+        window.contentView?.addSubview(observer)
+        XCTAssertTrue(window.collectionBehavior.contains(.canJoinAllSpaces))
+        XCTAssertTrue(window.collectionBehavior.contains(.canJoinAllApplications))
+        XCTAssertTrue(window.collectionBehavior.contains(.fullScreenAuxiliary))
+        XCTAssertFalse(window.collectionBehavior.contains(.fullScreenPrimary))
+        XCTAssertEqual(window.level, .popUpMenu)
+        observer.removeFromSuperview()
+    }
+    @MainActor func testPopoverAppliesWindowBehaviorWhenShown() throws {
+        let window = NSWindow(contentRect: NSRect(x: 100, y: 100, width: 100, height: 100), styleMask: [.borderless], backing: .buffered, defer: false)
+        let anchor = NSButton(frame: NSRect(x: 0, y: 0, width: 30, height: 30))
+        window.contentView?.addSubview(anchor)
+        window.orderFront(nil)
+        let popover = NSPopover()
+        let controller = NSHostingController(rootView: Text("Test").background(StatusPopoverWindowConfigurator()))
+        popover.contentViewController = controller
+        defer { popover.close(); window.orderOut(nil) }
+        StatusPopoverWindowConfigurator.show(popover, from: anchor)
+        let popupWindow = try XCTUnwrap(controller.view.window)
+        XCTAssertTrue(popover.isShown)
+        XCTAssertTrue(popupWindow.collectionBehavior.contains(.canJoinAllApplications))
+        XCTAssertTrue(popupWindow.collectionBehavior.contains(.fullScreenAuxiliary))
+        XCTAssertEqual(popupWindow.level, .popUpMenu)
+    }
     @MainActor func testScriptMenuHeaderHasUsableSize() {
         let view = NSHostingView(rootView: ScriptMenuHeader(name: "Weather", summary: "Output: 21 °C"))
         XCTAssertGreaterThanOrEqual(view.fittingSize.width, 180)

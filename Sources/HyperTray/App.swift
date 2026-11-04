@@ -236,7 +236,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return
         }
         if popover.isShown { popover.performClose(sender) }
-        else { popover.show(relativeTo: sender.bounds, of: sender, preferredEdge: .minY) }
+        else { StatusPopoverWindowConfigurator.show(popover, from: sender) }
     }
     private func contextMenu() -> NSMenu {
         let menu = NSMenu()

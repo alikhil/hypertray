@@ -61,6 +61,7 @@ struct StatusPopover: View {
                 }
             } else { Text("Automation not found") }
         }.padding(16).frame(width: 320, alignment: .leading)
+            .background(StatusPopoverWindowConfigurator())
     }
     private func emptyState(_ title: String, description: String) -> some View {
         VStack(alignment: .leading, spacing: 4) {
@@ -70,6 +71,41 @@ struct StatusPopover: View {
             .background(.quaternary.opacity(0.25), in: RoundedRectangle(cornerRadius: 8))
     }
  }
+
+/// Configure the window as soon as AppKit attaches the popover content, before
+/// it is displayed. This lets a status-item popover join another app's full-screen space.
+struct StatusPopoverWindowConfigurator: NSViewRepresentable {
+    func makeNSView(context: Context) -> WindowObserver { WindowObserver() }
+    func updateNSView(_ view: WindowObserver, context: Context) { view.configureWindow() }
+
+    static func configure(_ window: NSWindow) {
+        var behavior = window.collectionBehavior
+        behavior.remove([.primary, .auxiliary, .fullScreenPrimary, .fullScreenNone, .moveToActiveSpace])
+        behavior.insert([.canJoinAllSpaces, .canJoinAllApplications, .fullScreenAuxiliary])
+        window.collectionBehavior = behavior
+        window.level = .popUpMenu
+    }
+
+    static func show(_ popover: NSPopover, from anchor: NSView) {
+        popover.show(relativeTo: anchor.bounds, of: anchor, preferredEdge: .minY)
+        if let window = popover.contentViewController?.view.window {
+            // AppKit can reset the level while showing the popover.
+            configure(window)
+            window.orderFrontRegardless()
+        }
+    }
+
+    final class WindowObserver: NSView {
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            configureWindow()
+        }
+        func configureWindow() {
+            guard let window else { return }
+            StatusPopoverWindowConfigurator.configure(window)
+        }
+    }
+}
 struct PingDetails: View {
     let samples: [PingSample]
     let color: Color
