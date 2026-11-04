@@ -72,6 +72,68 @@ struct StatusPopover: View {
     }
  }
 
+/// Styled content hosted inside an NSMenuItem so the USB control keeps the
+/// native status-item menu's full-screen behavior while matching the old card.
+struct USBStatusMenuContent: View {
+    @EnvironmentObject private var store: Store
+    let id: UUID
+
+    private var automation: Automation? { store.automations.first(where: { $0.id == id }) }
+    private var checks: [DeviceCheck] { store.results[id]?.deviceChecks ?? [] }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            if let automation {
+                HStack(spacing: 12) {
+                    Glyph(name: automation.icon, size: 20)
+                        .foregroundColor(Color(nsColor: NSColor(hex: automation.color)))
+                        .frame(width: 44, height: 44)
+                        .background(.quaternary.opacity(0.4), in: RoundedRectangle(cornerRadius: 8))
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(automation.name).font(.headline).lineLimit(1)
+                        Text(checks.isEmpty ? "No devices selected" : "\(checks.filter(\.connected).count) of \(checks.count) devices connected")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                    Spacer(minLength: 0)
+                }
+
+                if checks.isEmpty {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("No devices").font(.callout.weight(.medium))
+                        Text("Add USB devices to start monitoring.").font(.caption).foregroundStyle(.secondary)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(12)
+                    .background(.quaternary.opacity(0.25), in: RoundedRectangle(cornerRadius: 8))
+                } else {
+                    VStack(spacing: 6) {
+                        ForEach(checks) { device in
+                            HStack(spacing: 10) {
+                                Circle().fill(device.connected ? .green : .gray).frame(width: 8, height: 8)
+                                Text(device.name).lineLimit(1)
+                                Spacer(minLength: 4)
+                                Text(device.connected ? "on" : "off")
+                                    .fontWeight(.semibold)
+                                    .foregroundStyle(device.connected ? Color.green : Color.secondary)
+                            }
+                            .font(.caption)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 8)
+                            .background(.quaternary.opacity(0.35), in: RoundedRectangle(cornerRadius: 8))
+                        }
+                    }
+                }
+            } else {
+                Text("Monitor not found")
+            }
+        }
+        .padding(12)
+        .background(Color(nsColor: .windowBackgroundColor).opacity(0.96), in: RoundedRectangle(cornerRadius: 12))
+        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(.white.opacity(0.08), lineWidth: 1))
+        .padding(6)
+    }
+}
+
 /// Configure the window as soon as AppKit attaches the popover content, before
 /// it is displayed. This lets a status-item popover join another app's full-screen space.
 struct StatusPopoverWindowConfigurator: NSViewRepresentable {

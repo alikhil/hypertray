@@ -208,29 +208,16 @@ import AppKit
         menu.removeAllItems()
         guard let store, let automation = store.automations.first(where: { $0.id == id }) else { return }
 
-        let heading = NSMenuItem(title: automation.name, action: nil, keyEquivalent: "")
-        heading.isEnabled = false
-        menu.addItem(heading)
-
-        let checks = store.results[id]?.deviceChecks ?? []
-        if checks.isEmpty {
-            let empty = NSMenuItem(title: "No devices selected", action: nil, keyEquivalent: "")
-            empty.isEnabled = false
-            menu.addItem(empty)
-        } else {
-            menu.addItem(.separator())
-            for check in checks {
-                let status = check.connected ? "Connected" : "Not found"
-                let row = NSMenuItem(title: "\(check.name) — \(status)", action: nil, keyEquivalent: "")
-                row.isEnabled = false
-                menu.addItem(row)
-            }
-            let count = checks.filter(\.connected).count
-            let summary = NSMenuItem(title: "\(count) of \(checks.count) devices connected", action: nil, keyEquivalent: "")
-            summary.isEnabled = false
-            menu.addItem(.separator())
-            menu.addItem(summary)
-        }
+        let content = USBStatusMenuContent(id: id).environmentObject(store)
+            .frame(width: 320)
+            .fixedSize(horizontal: false, vertical: true)
+        let hostedView = NSHostingView(rootView: content)
+        hostedView.sizingOptions = []
+        hostedView.frame = NSRect(origin: .zero, size: hostedView.fittingSize)
+        let card = NSMenuItem(title: automation.name, action: nil, keyEquivalent: "")
+        card.isEnabled = false
+        card.view = hostedView
+        menu.addItem(card)
 
         menu.addItem(.separator())
         let open = NSMenuItem(title: "Open HyperTray", action: #selector(AppDelegate.showWindow), keyEquivalent: "")
