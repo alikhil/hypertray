@@ -17,13 +17,13 @@ struct SettingsView: View {
         Form {
             Picker("Theme", selection: $appearance) {
                 ForEach(AppearanceChoice.allCases) { choice in Text(choice.label).tag(choice.rawValue) }
-            }.pickerStyle(.radioGroup)
+            }.pickerStyle(.radioGroup).horizontalRadioGroupLayout()
             Toggle(isOn: Binding(get: { loginStatus == .enabled || loginStatus == .requiresApproval }, set: updateLoginItem)) {
                 VStack(alignment: .leading, spacing: 4) {
                     Text("Open at Login")
                     Text("Launch HyperTray automatically when you sign in.").font(.caption).foregroundStyle(.secondary)
                 }
-            }.accessibilityLabel("Open at Login")
+            }.toggleStyle(.switch).accessibilityLabel("Open at Login")
             if loginStatus == .requiresApproval {
                 HStack {
                     Text("Allow HyperTray in Login Items to finish enabling it.").font(.caption).foregroundStyle(.secondary)
