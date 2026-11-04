@@ -24,10 +24,13 @@ struct MainView: View {
                 if let draft = creation {
                     EditorView(automation: draft, result: nil, openAI: $openAI, isNew: true, save: { updated in
                         guard store.saveAutomation(updated) else { return false }
-                        creation = nil; store.selected = updated.id; return true
+                        creation = nil; store.selected = nil; return true
                     }, back: { creation = nil }, delete: { creation = nil }).id(draft.id)
                 } else if let id = store.selected, let automation = store.automations.first(where: { $0.id == id }) {
-                    EditorView(automation: automation, result: store.results[id], openAI: $openAI, isNew: false, save: store.saveAutomation, back: { store.selected = nil }, delete: { store.delete(id) }).id(id)
+                    EditorView(automation: automation, result: store.results[id], openAI: $openAI, isNew: false, save: { updated in
+                        guard store.saveAutomation(updated) else { return false }
+                        store.selected = nil; return true
+                    }, back: { store.selected = nil }, delete: { store.delete(id) }).id(id)
                 } else { HomeView(create: { beginCreation($0) }, createWithAI: { beginCreation(.script); openAI = true }) }
             }.frame(maxWidth: .infinity, maxHeight: .infinity)
         }.background(pageColor)
@@ -164,9 +167,7 @@ struct EditorView: View {
             HStack(spacing: 14) {
                 Button(action: back) { Glyph(name: "chevron-left", size: 18).padding(7) }.buttonStyle(.bordered).clipShape(Circle()).help("Automations")
                 Text(isNew ? "New Automation" : "Edit Automation").font(.title3.weight(.semibold)); Spacer()
-                if !isNew {
-                    Text("Enabled").foregroundStyle(.secondary); Toggle("Enabled", isOn: $draft.enabled).labelsHidden().toggleStyle(.switch).controlSize(.small)
-                }
+                Text("Enabled").foregroundStyle(.secondary); Toggle("Enabled", isOn: $draft.enabled).labelsHidden().toggleStyle(.switch).controlSize(.small)
                 Button("Save") { saveDraft() }.buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
             }.padding(.horizontal, 20).padding(.vertical, 12)
             Divider()
