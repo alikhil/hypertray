@@ -91,6 +91,7 @@ import AppKit
                 let provider = USBStatusMenuProvider(store: self, id: id)
                 statusMenus[id] = provider
                 let menu = NSMenu()
+                menu.autoenablesItems = false
                 menu.delegate = provider
                 item.menu = menu
             } else if automation.kind == .ping || automation.kind == .sites {
@@ -208,14 +209,16 @@ import AppKit
         menu.removeAllItems()
         guard let store, let automation = store.automations.first(where: { $0.id == id }) else { return }
 
+        let checks = store.results[id]?.deviceChecks ?? []
         let content = USBStatusMenuContent(id: id).environmentObject(store)
             .frame(width: 320)
             .fixedSize(horizontal: false, vertical: true)
         let hostedView = NSHostingView(rootView: content)
         hostedView.sizingOptions = []
-        hostedView.frame = NSRect(origin: .zero, size: hostedView.fittingSize)
+        let rowHeight: CGFloat = checks.isEmpty ? 58 : CGFloat(checks.count * 30 + max(0, checks.count - 1) * 6)
+        let minimumHeight = 44 + 12 + rowHeight + 36
+        hostedView.frame = NSRect(origin: .zero, size: NSSize(width: 320, height: max(hostedView.fittingSize.height, minimumHeight)))
         let card = NSMenuItem(title: automation.name, action: nil, keyEquivalent: "")
-        card.isEnabled = false
         card.view = hostedView
         menu.addItem(card)
 
