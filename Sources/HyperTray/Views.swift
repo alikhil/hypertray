@@ -445,55 +445,100 @@ struct IconPicker: View {
 }
 
 struct AIView: View {
+    private enum Step { case prompt, generating, review }
     @Environment(\.dismiss) var dismiss
     @Binding var path: String
     @State private var provider = "claude"
     @State private var prompt = ""
     @State private var changeRequest = ""
+    @State private var name = "hypertray-script"
     @State private var script = ""
     @State private var status = ""
-    @State private var working = false
+    @State private var step: Step = .prompt
     @State private var requestTask: Task<Void, Never>?
+    @State private var requestID: UUID?
+    @State private var revising = false
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text(script.isEmpty ? "Create a script with AI" : "Review your script").font(.title2.bold())
-            Picker("CLI", selection: $provider) { Text("Claude").tag("claude"); Text("Codex").tag("codex") }.pickerStyle(.segmented)
-            HStack {
-                TextField("Describe what you want to monitor", text: $prompt)
-                Button(working ? "Generating…" : "Generate") { generate(revise: false) }.disabled(working || prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+        VStack(alignment: .leading, spacing: 16) {
+            Text(step == .review ? "Review your script" : "Generate a script with AI").font(.title2.bold())
+            Text(step == .review ? "Edit the script or ask for changes, then save it to your Mac." : "Describe the automation you want. AI will write a bash script that drives the menu-bar icon.")
+                .foregroundStyle(.secondary)
+            Picker("CLI", selection: $provider) { Text("Claude").tag("claude"); Text("Codex").tag("codex") }.pickerStyle(.segmented).disabled(step == .generating)
+            switch step {
+            case .prompt:
+                TextEditor(text: $prompt).font(.body).frame(height: 100).border(.quaternary)
+                    .overlay(alignment: .topLeading) { if prompt.isEmpty { Text("e.g. Show a cloud icon that turns red when my API health endpoint stops returning 200").foregroundStyle(.tertiary).padding(8).allowsHitTesting(false) } }
+                Spacer(minLength: 0)
+            case .generating:
+                HStack { ProgressView().controlSize(.small); Text("Writing your script…").foregroundStyle(.secondary) }
+                if revising { TextEditor(text: .constant(script)).font(.system(.body, design: .monospaced)).disabled(true).border(.quaternary) }
+                else { Spacer(minLength: 0) }
+            case .review:
+                HStack(alignment: .top) {
+                    VStack(alignment: .leading, spacing: 4) { Text("Script name"); Text("Used as the default file name when you save.").font(.caption).foregroundStyle(.secondary) }
+                    Spacer()
+                    TextField("hypertray-script", text: $name).textFieldStyle(.roundedBorder).frame(width: 230)
+                }
+                Text("Script").font(.callout.weight(.semibold))
+                TextEditor(text: $script).font(.system(.body, design: .monospaced)).border(.quaternary)
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("Ask for changes").font(.callout.weight(.semibold))
+                    TextField("e.g. Use a battery icon and show the percentage as the text", text: $changeRequest).textFieldStyle(.roundedBorder)
+                    HStack { Spacer(); Button("Regenerate") { generate(revise: true) }.disabled(changeRequest.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty) }
+                }.padding(12).overlay(RoundedRectangle(cornerRadius: 8).stroke(.quaternary))
             }
-            Text("Review and edit the script before saving.").font(.caption).foregroundStyle(.secondary)
-            TextEditor(text: $script).font(.system(.body, design: .monospaced)).border(.quaternary)
-            if !script.isEmpty {
-                HStack {
-                    TextField("Ask for changes", text: $changeRequest)
-                    Button("Apply Changes") { generate(revise: true) }.disabled(working || changeRequest.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            if !status.isEmpty { Text(status).font(.caption).foregroundStyle(.secondary).textSelection(.enabled) }
+            HStack {
+                if step == .generating {
+                    Button("Stop") { cancelRequest() }
+                } else {
+                    Button(step == .review ? "Discard" : "Cancel") { dismiss() }
+                }
+                Spacer()
+                if step == .prompt {
+                    Button("Generate") { generate(revise: false) }.buttonStyle(.borderedProminent).disabled(prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                } else if step == .review {
+                    Button("Save Script…") { saveScript() }.buttonStyle(.borderedProminent).disabled(script.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
             }
-            if !status.isEmpty { Text(status).font(.caption).foregroundStyle(.secondary).lineLimit(3).textSelection(.enabled) }
-            HStack { Button("Cancel") { dismiss() }; Spacer(); Button("Save Script…") { saveScript() }.disabled(working || script.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty) }
-        }.padding(24).frame(width: 620, height: 540).onAppear(perform: loadExistingScript).onDisappear { requestTask?.cancel() }
+        }.padding(24).frame(width: step == .prompt ? 520 : 680, height: step == .prompt ? 340 : 620)
+        .onAppear(perform: loadExistingScript).onDisappear { requestTask?.cancel() }
     }
     private func loadExistingScript() {
         guard !path.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
-        do { script = try String(contentsOfFile: path, encoding: .utf8); status = "Loaded existing script for review." }
-        catch { status = "Could not read the selected script: \(error.localizedDescription)" }
+        do {
+            script = try String(contentsOfFile: path, encoding: .utf8)
+            name = URL(fileURLWithPath: path).deletingPathExtension().lastPathComponent
+            step = .review
+            status = "Loaded existing script for review."
+        } catch { status = "Could not read the selected script: \(error.localizedDescription)" }
     }
     private func saveScript() {
         let panel = NSSavePanel()
         let existing = URL(fileURLWithPath: path)
-        panel.nameFieldStringValue = path.isEmpty ? "hypertray-script.sh" : existing.lastPathComponent
+        let filename = name.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: "/", with: "-")
+        let base = filename.isEmpty ? "hypertray-script" : filename
+        panel.nameFieldStringValue = base.lowercased().hasSuffix(".sh") ? base : base + ".sh"
         if !path.isEmpty { panel.directoryURL = existing.deletingLastPathComponent() }
         if panel.runModal() == .OK, let url = panel.url {
             do { try (script.hasSuffix("\n") ? script : script + "\n").write(to: url, atomically: true, encoding: .utf8); path = url.path; dismiss() }
             catch { status = error.localizedDescription }
         }
     }
+    private func cancelRequest() {
+        requestID = nil
+        requestTask?.cancel()
+        requestTask = nil
+        status = ""
+        step = revising ? .review : .prompt
+    }
     private func generate(revise: Bool) {
         let requestedChange = revise ? changeRequest : prompt
         let request = ScriptGeneration.request(description: requestedChange, currentScript: revise ? script : nil)
         let chosen = provider
-        working = true; status = "Running \(provider)…"
+        let id = UUID()
+        requestID = id; revising = revise; step = .generating; status = ""
         requestTask = Task {
             let worker = Task.detached {
                 // A login shell locates CLI installations configured in the user's PATH.
@@ -502,12 +547,16 @@ struct AIView: View {
             }
             do {
                 let output = try await withTaskCancellationHandler(operation: { try await worker.value }, onCancel: { worker.cancel() })
-                guard !Task.isCancelled else { return }
+                guard !Task.isCancelled, requestID == id else { return }
                 script = try ScriptGeneration.cleanOutput(output)
                 if revise { changeRequest = "" }
-                status = "Review the script before saving."
-            } catch { if !Task.isCancelled { status = error.localizedDescription } }
-            working = false
+                step = .review
+            } catch {
+                guard !Task.isCancelled, requestID == id else { return }
+                status = error.localizedDescription
+                step = revise ? .review : .prompt
+            }
+            requestID = nil; requestTask = nil
         }
     }
 }
