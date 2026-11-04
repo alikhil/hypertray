@@ -3,7 +3,7 @@ import Darwin
 
 /// Prevents a failed read or an external edit from being overwritten by a later save.
 final class ConfigurationRepository {
-    private let file: URL
+    let file: URL
     private var lastRead: Data?
     private var loaded = false
 
@@ -12,10 +12,26 @@ final class ConfigurationRepository {
     func load() throws -> [Automation] {
         loaded = false
         let data = try readFile()
-        let automations = try data.map { try JSONDecoder().decode([Automation].self, from: $0) } ?? []
+        let automations = try decode(data)
         lastRead = data
         loaded = true
         return automations
+    }
+
+    /// Keep the last good snapshot if another process is still writing invalid JSON.
+    func loadIfChanged() throws -> [Automation]? {
+        let data = try readFile()
+        guard !loaded || data != lastRead else { return nil }
+        let automations = try decode(data)
+        lastRead = data
+        loaded = true
+        return automations
+    }
+
+    private func decode(_ data: Data?) throws -> [Automation] {
+        let values = try data.map { try JSONDecoder().decode([Automation].self, from: $0) } ?? []
+        guard Set(values.map(\.id)).count == values.count else { throw error("Automation IDs must be unique.") }
+        return values
     }
 
     func save(_ automations: [Automation]) throws {

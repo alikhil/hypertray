@@ -214,16 +214,6 @@ final class HyperTrayTests: XCTestCase {
         XCTAssertEqual(success.text, "OK"); XCTAssertNil(success.icon)
     }
 
-    func testScriptGenerationSupportsRevisionsAndFencedOutput() throws {
-        let existing = "#!/bin/bash\necho old"
-        let request = ScriptGeneration.request(description: "show new", currentScript: existing)
-        XCTAssertTrue(request.contains(existing))
-        XCTAssertTrue(request.contains("show new"))
-        XCTAssertEqual(try ScriptGeneration.cleanOutput("```bash\n#!/bin/bash\necho new\n```"), "#!/bin/bash\necho new")
-        XCTAssertEqual(try ScriptGeneration.cleanOutput("  #!/bin/bash\necho ok\n"), "#!/bin/bash\necho ok")
-        XCTAssertThrowsError(try ScriptGeneration.cleanOutput("   "))
-    }
-
     func testProcessCancellationStopsCommand() {
         let start = Date()
         XCTAssertThrowsError(try runProcess("/bin/sleep", ["10"], shouldCancel: { true })) { error in
@@ -380,6 +370,37 @@ final class HyperTrayTests: XCTestCase {
         try second.save([changed])
         XCTAssertThrowsError(try first.save([]))
         XCTAssertEqual(try JSONDecoder().decode([Automation].self, from: Data(contentsOf: file)), [changed])
+    }
+    func testExternalConfigurationReloadPreservesLastGoodStateAndRecovers() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let file = directory.appendingPathComponent("automations.json")
+        let repository = ConfigurationRepository(file: file)
+        XCTAssertTrue(try repository.load().isEmpty)
+        let automation = Automation(kind: .ping)
+        try JSONEncoder.pretty.encode([automation]).write(to: file, options: .atomic)
+        XCTAssertEqual(try repository.loadIfChanged(), [automation])
+        XCTAssertNil(try repository.loadIfChanged())
+        try Data("[".utf8).write(to: file, options: .atomic)
+        XCTAssertThrowsError(try repository.loadIfChanged())
+        XCTAssertThrowsError(try repository.save([]))
+        try JSONEncoder.pretty.encode([automation, automation]).write(to: file, options: .atomic)
+        XCTAssertThrowsError(try repository.loadIfChanged())
+        var modified = automation; modified.name = "Externally updated"
+        try JSONEncoder.pretty.encode([modified]).write(to: file, options: .atomic)
+        XCTAssertEqual(try repository.loadIfChanged(), [modified])
+        try repository.save([modified])
+    }
+    func testSetupPromptContainsUsableCompleteExamples() throws {
+        let file = URL(fileURLWithPath: "/tmp/HyperTray test/automations.json")
+        let prompt = ConfigurationPrompt.make(file: file)
+        XCTAssertTrue(prompt.contains(file.path))
+        let start = try XCTUnwrap(prompt.range(of: "[\n"))
+        let end = try XCTUnwrap(prompt.range(of: "\n]\n\nField details:", range: start.lowerBound..<prompt.endIndex))
+        let examples = try JSONDecoder().decode([Automation].self, from: Data(prompt[start.lowerBound...prompt.index(after: end.lowerBound)].utf8))
+        XCTAssertEqual(examples.map(\.kind), [.ping, .sites, .usb, .script])
+        XCTAssertTrue(prompt.contains(".automations.lock"))
     }
     func testFailedConfigurationWriteCanBeRetried() throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)

@@ -15,15 +15,35 @@ import AppKit
     private var retirementTokens: [UUID: UUID] = [:]
     private let scheduleStart = ProcessInfo.processInfo.systemUptime
     private let repository: ConfigurationRepository
+    private var configTimer: Timer?
+    var configurationURL: URL { repository.file }
     init() {
         let dir = ProcessInfo.processInfo.environment["HYPERTRAY_DATA_DIR"].map { URL(fileURLWithPath: $0, isDirectory: true) } ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("HyperTray", isDirectory: true)
         repository = ConfigurationRepository(file: dir.appendingPathComponent("automations.json"))
         do { automations = try repository.load() }
         catch { message = "Could not read saved automations: \(error.localizedDescription). Your existing file has not been changed." }
         refresh()
+        configTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
+            Task { @MainActor in self?.reloadExternalChanges() }
+        }
     }
-    @discardableResult func saveAutomation(_ automation: Automation) -> Bool {
+    private func reloadExternalChanges() {
+        do {
+            let loaded = try repository.loadIfChanged()
+            if message.hasPrefix("Could not reload configuration:") { message = "" }
+            guard let updated = loaded else { return }
+            automations = updated
+            history.retainMonitoredTargets(updated)
+            if let selected, !updated.contains(where: { $0.id == selected }) { self.selected = nil }
+            refresh()
+        } catch { message = "Could not reload configuration: \(error.localizedDescription). The last valid configuration remains active." }
+    }
+    @discardableResult func saveAutomation(_ automation: Automation, expecting original: Automation? = nil) -> Bool {
         var updated = automations
+        if let original, updated.first(where: { $0.id == original.id }) != original {
+            message = "This automation changed in the configuration file. Reopen it to review the latest version before saving."
+            return false
+        }
         if let index = updated.firstIndex(where: { $0.id == automation.id }) { updated[index] = automation }
         else { updated.append(automation) }
         do { try commit(updated); return true }
@@ -181,6 +201,8 @@ extension NSColor { convenience init(hex: String) { let s = hex.trimmingCharacte
     private var colorScheme: ColorScheme? { (AppearanceChoice(rawValue: appearance) ?? .system).colorScheme }
     var body: some Scene {
         WindowGroup("HyperTray") { MainView().environmentObject(store).frame(minWidth: 760, minHeight: 520).preferredColorScheme(colorScheme) }
+            .windowStyle(.hiddenTitleBar)
+            .defaultSize(width: 1050, height: 740)
             .commands { CommandGroup(replacing: .newItem) {} }
         Settings { SettingsView().preferredColorScheme(colorScheme) }
     }

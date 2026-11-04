@@ -12,27 +12,30 @@ private let palette = ["#FF3B30", "#FF9500", "#FFCC00", "#34C759", "#00C7BE", "#
 
 struct MainView: View {
     @EnvironmentObject var store: Store
-    @State private var openAI = false
     @State private var creation: Automation?
     @State private var importPreview: ImportPreview?
     @State private var importMessage: String?
     var body: some View {
-        HStack(spacing: 0) {
+        VStack(spacing: 0) {
+            Color.clear.frame(height: 16)
+            Divider()
+            HStack(spacing: 0) {
             sidebar.frame(width: 200)
             Divider()
             VStack(spacing: 0) {
                 if let draft = creation {
-                    EditorView(automation: draft, result: nil, openAI: $openAI, isNew: true, save: { updated in
+                    EditorView(automation: draft, result: nil, isNew: true, save: { updated, _ in
                         guard store.saveAutomation(updated) else { return false }
                         creation = nil; store.selected = nil; return true
                     }, back: { creation = nil }, delete: { creation = nil }).id(draft.id)
                 } else if let id = store.selected, let automation = store.automations.first(where: { $0.id == id }) {
-                    EditorView(automation: automation, result: store.results[id], openAI: $openAI, isNew: false, save: { updated in
-                        guard store.saveAutomation(updated) else { return false }
+                    EditorView(automation: automation, result: store.results[id], isNew: false, save: { updated, original in
+                        guard store.saveAutomation(updated, expecting: original) else { return false }
                         store.selected = nil; return true
                     }, back: { store.selected = nil }, delete: { store.delete(id) }).id(id)
-                } else { HomeView(create: { beginCreation($0) }, createWithAI: { beginCreation(.script); openAI = true }) }
+                } else { HomeView(create: { beginCreation($0) }) }
             }.frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
         }.background(pageColor)
         .onChange(of: store.selected) { selection in if selection != nil { creation = nil } }
         .sheet(item: $importPreview) { preview in
@@ -66,20 +69,9 @@ struct MainView: View {
             catch { importMessage = "Could not read the Glaze store: \(error.localizedDescription)" }
         }
     }
-    private var creationMenuItems: some View {
-        ForEach([Kind.usb, .ping, .sites, .script]) { kind in
-            Button { beginCreation(kind) } label: { Label { Text(kind.cardTitle) } icon: { Glyph(name: kind.symbol, size: 16).accessibilityHidden(true) } }
-                .accessibilityLabel(kind.cardTitle)
-        }
-    }
     private var sidebar: some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack {
-                Text("HyperTray").font(.headline); Spacer()
-                Menu { creationMenuItems } label: { Glyph(name: "plus", size: 16).accessibilityHidden(true) }
-                    .menuStyle(.borderlessButton).fixedSize().accessibilityLabel("New automation").help("New automation")
-            }.padding(16)
-            Divider()
+            Color.clear.frame(height: 40)
             if store.automations.isEmpty {
                 VStack(alignment: .leading, spacing: 4) { Text("No automations").font(.callout.weight(.medium)); Text("Create one to drive a menu-bar icon.").font(.caption).foregroundStyle(.secondary) }.padding(16)
             }
@@ -100,8 +92,6 @@ struct MainView: View {
                 }.padding(10)
             }
             Spacer(minLength: 0)
-            Menu { creationMenuItems } label: { HStack { Glyph(name: "plus", size: 15).accessibilityHidden(true); Text("New Automation"); Spacer() }.padding(10).contentShape(Rectangle()) }
-                .menuStyle(.borderlessButton).accessibilityLabel("New Automation").padding(.horizontal, 10)
             Button("Import from Glaze…", action: chooseGlazeStore).buttonStyle(.link).font(.caption).padding(.horizontal, 20).padding(.bottom, 14)
         }.background(panelColor)
     }
@@ -114,7 +104,6 @@ extension Kind {
 }
 struct HomeView: View {
     var create: (Kind) -> Void
-    var createWithAI: () -> Void
     var body: some View {
         ScrollView {
             VStack(spacing: 30) {
@@ -133,13 +122,13 @@ struct HomeView: View {
                                 }.frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
                             }.buttonStyle(.plain)
                             if kind == .script {
-                                Button(action: createWithAI) { HStack { Glyph(name: "sparkles", size: 16); Text("Let AI create one for you").font(.callout.weight(.semibold)); Spacer() }.foregroundStyle(.purple).padding(10).background(Color.purple.opacity(0.12), in: RoundedRectangle(cornerRadius: 8)) }.buttonStyle(.plain)
+                                CopySetupPromptButton().padding(10).background(Color.purple.opacity(0.12), in: RoundedRectangle(cornerRadius: 8))
                             }
                             Spacer(minLength: 0)
                         }.padding(16).frame(maxWidth: .infinity, minHeight: 145, alignment: .topLeading).background(panelColor, in: RoundedRectangle(cornerRadius: 12)).overlay(RoundedRectangle(cornerRadius: 12).stroke(.primary.opacity(0.12)))
                     }
                 }
-            }.frame(maxWidth: 672).padding(.horizontal, 32).padding(.vertical, 48).frame(maxWidth: .infinity)
+            }.frame(maxWidth: 672).padding(.horizontal, 32).padding(.vertical, 64).frame(maxWidth: .infinity)
         }
     }
 }
@@ -147,29 +136,28 @@ struct EditorView: View {
     @EnvironmentObject private var store: Store
     let automation: Automation
     let result: ResultState?
-    @Binding var openAI: Bool
     let isNew: Bool
-    let save: (Automation) -> Bool
+    let save: (Automation, Automation) -> Bool
     let back: () -> Void
     let delete: () -> Void
     @State private var draft: Automation
-    @State private var showAI = false
+    @State private var original: Automation
     @State private var showIcons = false
     @State private var confirmDelete = false
     @State private var siteRows: [SiteRow]
     @State private var validationMessage: String?
     @State private var availableUSB: [USBDevice] = []
     @State private var usbError = ""
-    init(automation: Automation, result: ResultState?, openAI: Binding<Bool>, isNew: Bool, save: @escaping (Automation) -> Bool, back: @escaping () -> Void, delete: @escaping () -> Void) {
-        self.automation = automation; self.result = result; _openAI = openAI; self.isNew = isNew; self.save = save; self.back = back; self.delete = delete; _draft = State(initialValue: automation); _siteRows = State(initialValue: automation.sites.components(separatedBy: .newlines).filter { !$0.isEmpty }.map { SiteRow(value: $0) })
+    init(automation: Automation, result: ResultState?, isNew: Bool, save: @escaping (Automation, Automation) -> Bool, back: @escaping () -> Void, delete: @escaping () -> Void) {
+        self.automation = automation; self.result = result; self.isNew = isNew; self.save = save; self.back = back; self.delete = delete; _draft = State(initialValue: automation); _original = State(initialValue: automation); _siteRows = State(initialValue: automation.sites.components(separatedBy: .newlines).filter { !$0.isEmpty }.map { SiteRow(value: $0) })
     }
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 14) {
-                Button(action: back) { Glyph(name: "chevron-left", size: 18).padding(7) }.buttonStyle(.bordered).clipShape(Circle()).help("Automations")
+                Button(action: back) { Glyph(name: "chevron-left", size: 18).padding(7).background(Circle().stroke(.primary.opacity(0.12))) }.buttonStyle(.plain).help("Automations")
                 Text(isNew ? "New Automation" : "Edit Automation").font(.title3.weight(.semibold)); Spacer()
                 Text("Enabled").foregroundStyle(.secondary); Toggle("Enabled", isOn: $draft.enabled).labelsHidden().toggleStyle(.switch).controlSize(.small)
-                Button("Save") { saveDraft() }.buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
+                Button("Save") { saveDraft() }.buttonStyle(.bordered).controlSize(.large).clipShape(Capsule()).keyboardShortcut(.defaultAction)
             }.padding(.horizontal, 20).padding(.vertical, 12)
             Divider()
             ScrollView {
@@ -183,7 +171,7 @@ struct EditorView: View {
                         }
                     }
                     section("General") {
-                        settingRow("Name") { TextField("Name", text: $draft.name).textFieldStyle(.roundedBorder).frame(maxWidth: 220) }
+                        settingRow("Name") { TextField("Name", text: $draft.name).textFieldStyle(.roundedBorder).controlSize(.large).frame(maxWidth: 220) }
                         if draft.kind != .script {
                             Divider()
                             settingRow("Icon", subtitle: "Glyph shown in the menu bar.") { Button { showIcons = true } label: { HStack { Glyph(name: draft.icon, size: 17); Text("Choose icon…") } }.buttonStyle(.borderless) }
@@ -199,7 +187,7 @@ struct EditorView: View {
                     }
                 }.frame(maxWidth: 630, alignment: .leading).padding(32).frame(maxWidth: .infinity)
             }
-        }.onAppear { if openAI && draft.kind == .script { showAI = true; openAI = false } }
+        }
         .task(id: draft.kind) {
             guard draft.kind == .usb else { return }
             while !Task.isCancelled {
@@ -207,7 +195,6 @@ struct EditorView: View {
                 try? await Task.sleep(nanoseconds: 4_000_000_000)
             }
         }
-        .sheet(isPresented: $showAI) { AIView(path: $draft.scriptPath) }
         .sheet(isPresented: $showIcons) { IconPicker(selection: $draft.icon) }
         .confirmationDialog("Delete this automation?", isPresented: $confirmDelete) { Button("Delete", role: .destructive, action: delete) }
         .alert("Check websites", isPresented: Binding(get: { validationMessage != nil }, set: { if !$0 { validationMessage = nil } })) { Button("OK") { validationMessage = nil } } message: { Text(validationMessage ?? "") }
@@ -254,19 +241,29 @@ struct EditorView: View {
                 siteRows = normalized.map { SiteRow(value: $0) }
             } catch { validationMessage = error.localizedDescription; return }
         }
-        _ = save(draft)
+        _ = save(draft, original)
     }
-    private func section<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
-        VStack(alignment: .leading, spacing: 12) { Text(title).font(.headline); VStack(spacing: 0, content: content).padding(16).frame(maxWidth: .infinity, alignment: .leading).background(panelColor, in: RoundedRectangle(cornerRadius: 12)) }
+    private func section<Content: View>(_ title: String, subtitle: String? = nil, @ViewBuilder content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 12) { VStack(alignment: .leading, spacing: 4) { Text(title).font(.headline); if let subtitle { Text(subtitle).font(.caption).foregroundStyle(.secondary) } }; VStack(spacing: 0, content: content).padding(16).frame(maxWidth: .infinity, alignment: .leading).background(panelColor, in: RoundedRectangle(cornerRadius: 12)) }
     }
     private func settingRow<Content: View>(_ title: String, subtitle: String? = nil, @ViewBuilder content: () -> Content) -> some View {
-        HStack(alignment: .center, spacing: 14) { VStack(alignment: .leading, spacing: 4) { Text(title); if let subtitle { Text(subtitle).font(.caption).foregroundStyle(.secondary) } }.frame(maxWidth: .infinity, alignment: .leading); content() }.padding(.vertical, 12)
+        ViewThatFits(in: .horizontal) {
+            HStack(alignment: .center, spacing: 14) {
+                settingLabel(title, subtitle: subtitle).frame(width: 160, alignment: .leading)
+                Spacer(minLength: 0)
+                content()
+            }
+            VStack(alignment: .leading, spacing: 10) { settingLabel(title, subtitle: subtitle); content() }.frame(maxWidth: .infinity, alignment: .leading)
+        }.padding(.vertical, 12)
+    }
+    private func settingLabel(_ title: String, subtitle: String?) -> some View {
+        VStack(alignment: .leading, spacing: 4) { Text(title); if let subtitle { Text(subtitle).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) } }
     }
     @ViewBuilder private var configuration: some View {
         switch draft.kind {
         case .ping:
-            section("Ping") {
-                settingRow("Host", subtitle: "A hostname or IP address, e.g. 1.1.1.1 or example.com.") { TextField("1.1.1.1", text: $draft.host).textFieldStyle(.roundedBorder).frame(width: 220) }
+            section("Ping", subtitle: "Ping a host every \(Int(draft.interval.isFinite ? max(4, min(draft.interval, 86_400)) : 15)) seconds and show its reachability or latency.") {
+                settingRow("Host", subtitle: "A hostname or IP address, e.g. 1.1.1.1 or example.com.") { TextField("1.1.1.1", text: $draft.host).textFieldStyle(.roundedBorder).controlSize(.large).frame(width: 220) }
                 Divider()
                 settingRow("Mode", subtitle: draft.thresholdMode ? "Light up the icon when latency is under the threshold." : "Show the round-trip time as text in the menu bar.") { Picker("Mode", selection: $draft.thresholdMode) { Text("Show ms").tag(false); Text("Below threshold").tag(true) }.labelsHidden().pickerStyle(.segmented).frame(width: 220) }
                 if draft.thresholdMode { settingRow("Threshold (ms)", subtitle: "Latency at or below this counts as good.") { TextField("Threshold", value: $draft.threshold, format: .number).textFieldStyle(.roundedBorder).frame(width: 100) } }
@@ -370,8 +367,8 @@ struct EditorView: View {
                     HStack { Text("Run any bash script on a timer — its JSON output drives the menu bar."); Link("See the scripting docs", destination: URL(string: "https://hypertray.app/docs/scripts")!) }.font(.caption).foregroundStyle(.secondary)
                     settingRow("Script path", subtitle: "Absolute path to a bash script.") { HStack { TextField("/Users/you/status.sh", text: $draft.scriptPath).textFieldStyle(.roundedBorder); Button("Choose…") { let panel = NSOpenPanel(); panel.canChooseDirectories = false; if panel.runModal() == .OK { draft.scriptPath = panel.url?.path ?? "" } } }.frame(maxWidth: 300) }
                     Divider()
-                    settingRow(draft.scriptPath.isEmpty ? "No script yet?" : "Need help editing the script?", subtitle: draft.scriptPath.isEmpty ? "Let AI write one from a description, then save it to your Mac." : "Describe the change you want and let AI update it.") {
-                        Button { showAI = true } label: { HStack { Glyph(name: "sparkles", size: 16); Text(draft.scriptPath.isEmpty ? "Generate with AI" : "Edit with AI") } }.foregroundStyle(.purple)
+                    settingRow("Configure from a prompt", subtitle: "Copy instructions for creating or editing monitors in the configuration file.") {
+                        CopySetupPromptButton()
                     }
                     Divider()
                     settingRow("Run every", subtitle: "How often to run the script. Minimum 30 seconds.") { HStack { TextField("Interval", value: $draft.interval, format: .number).textFieldStyle(.roundedBorder).frame(width: 90); Text("seconds").foregroundStyle(.secondary) } }
@@ -408,9 +405,9 @@ struct ColorSwatches: View {
     var body: some View {
         HStack(spacing: 5) {
             ForEach(palette, id: \.self) { hex in
-                Button { value = hex } label: { ZStack { Circle().fill(Color(nsColor: NSColor(hex: hex))); if value.uppercased() == hex { Glyph(name: "check", size: 11).foregroundStyle(.white) } }.frame(width: 20, height: 20).overlay(Circle().stroke(value.uppercased() == hex ? Color.white : .clear, lineWidth: 2)) }.buttonStyle(.plain).help(hex)
+                Button { value = hex } label: { ZStack { Circle().fill(Color(nsColor: NSColor(hex: hex))); if value.uppercased() == hex { Glyph(name: "check", size: 14).foregroundStyle(.white) } }.frame(width: 24, height: 24).overlay(Circle().stroke(value.uppercased() == hex ? Color.white : .clear, lineWidth: 2)) }.buttonStyle(.plain).help(hex)
             }
-            ColorPicker(label, selection: Binding(get: { Color(nsColor: NSColor(hex: value)) }, set: { color in if let rgb = NSColor(color).usingColorSpace(.sRGB) { value = String(format: "#%02X%02X%02X", Int(rgb.redComponent * 255), Int(rgb.greenComponent * 255), Int(rgb.blueComponent * 255)) } }), supportsOpacity: false).labelsHidden().frame(width: 42)
+            ColorPicker(label, selection: Binding(get: { Color(nsColor: NSColor(hex: value)) }, set: { color in if let rgb = NSColor(color).usingColorSpace(.sRGB) { value = String(format: "#%02X%02X%02X", Int(rgb.redComponent * 255), Int(rgb.greenComponent * 255), Int(rgb.blueComponent * 255)) } }), supportsOpacity: false).labelsHidden().controlSize(.small).frame(width: 28)
         }
     }
 }
@@ -448,120 +445,16 @@ struct IconPicker: View {
     private func choose(_ name: String) { selection = name; dismiss() }
 }
 
-struct AIView: View {
-    private enum Step { case prompt, generating, review }
-    @Environment(\.dismiss) var dismiss
-    @Binding var path: String
-    @State private var provider = "claude"
-    @State private var prompt = ""
-    @State private var changeRequest = ""
-    @State private var name = "hypertray-script"
-    @State private var script = ""
-    @State private var status = ""
-    @State private var step: Step = .prompt
-    @State private var requestTask: Task<Void, Never>?
-    @State private var requestID: UUID?
-    @State private var revising = false
-
+struct CopySetupPromptButton: View {
+    @EnvironmentObject private var store: Store
+    @State private var copied = false
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            Text(step == .review ? "Review your script" : "Generate a script with AI").font(.title2.bold())
-            Text(step == .review ? "Edit the script or ask for changes, then save it to your Mac." : "Describe the automation you want. AI will write a bash script that drives the menu-bar icon.")
-                .foregroundStyle(.secondary)
-            Picker("CLI", selection: $provider) { Text("Claude").tag("claude"); Text("Codex").tag("codex") }.pickerStyle(.segmented).disabled(step == .generating)
-            switch step {
-            case .prompt:
-                TextEditor(text: $prompt).font(.body).frame(height: 100).border(.quaternary)
-                    .overlay(alignment: .topLeading) { if prompt.isEmpty { Text("e.g. Show a cloud icon that turns red when my API health endpoint stops returning 200").foregroundStyle(.tertiary).padding(8).allowsHitTesting(false) } }
-                Spacer(minLength: 0)
-            case .generating:
-                HStack { ProgressView().controlSize(.small); Text("Writing your script…").foregroundStyle(.secondary) }
-                if revising { TextEditor(text: .constant(script)).font(.system(.body, design: .monospaced)).disabled(true).border(.quaternary) }
-                else { Spacer(minLength: 0) }
-            case .review:
-                HStack(alignment: .top) {
-                    VStack(alignment: .leading, spacing: 4) { Text("Script name"); Text("Used as the default file name when you save.").font(.caption).foregroundStyle(.secondary) }
-                    Spacer()
-                    TextField("hypertray-script", text: $name).textFieldStyle(.roundedBorder).frame(width: 230)
-                }
-                Text("Script").font(.callout.weight(.semibold))
-                TextEditor(text: $script).font(.system(.body, design: .monospaced)).border(.quaternary)
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("Ask for changes").font(.callout.weight(.semibold))
-                    TextField("e.g. Use a battery icon and show the percentage as the text", text: $changeRequest).textFieldStyle(.roundedBorder)
-                    HStack { Spacer(); Button("Regenerate") { generate(revise: true) }.disabled(changeRequest.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty) }
-                }.padding(12).overlay(RoundedRectangle(cornerRadius: 8).stroke(.quaternary))
-            }
-            if !status.isEmpty { Text(status).font(.caption).foregroundStyle(.secondary).textSelection(.enabled) }
-            HStack {
-                if step == .generating {
-                    Button("Stop") { cancelRequest() }
-                } else {
-                    Button(step == .review ? "Discard" : "Cancel") { dismiss() }
-                }
-                Spacer()
-                if step == .prompt {
-                    Button("Generate") { generate(revise: false) }.buttonStyle(.borderedProminent).disabled(prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                } else if step == .review {
-                    Button("Save Script…") { saveScript() }.buttonStyle(.borderedProminent).disabled(script.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                }
-            }
-        }.padding(24).frame(width: step == .prompt ? 520 : 680, height: step == .prompt ? 340 : 620)
-        .onAppear(perform: loadExistingScript).onDisappear { requestTask?.cancel() }
-    }
-    private func loadExistingScript() {
-        guard !path.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
-        do {
-            script = try String(contentsOfFile: path, encoding: .utf8)
-            name = URL(fileURLWithPath: path).deletingPathExtension().lastPathComponent
-            step = .review
-            status = "Loaded existing script for review."
-        } catch { status = "Could not read the selected script: \(error.localizedDescription)" }
-    }
-    private func saveScript() {
-        let panel = NSSavePanel()
-        let existing = URL(fileURLWithPath: path)
-        let filename = name.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: "/", with: "-")
-        let base = filename.isEmpty ? "hypertray-script" : filename
-        panel.nameFieldStringValue = base.lowercased().hasSuffix(".sh") ? base : base + ".sh"
-        if !path.isEmpty { panel.directoryURL = existing.deletingLastPathComponent() }
-        if panel.runModal() == .OK, let url = panel.url {
-            do { try (script.hasSuffix("\n") ? script : script + "\n").write(to: url, atomically: true, encoding: .utf8); path = url.path; dismiss() }
-            catch { status = error.localizedDescription }
-        }
-    }
-    private func cancelRequest() {
-        requestID = nil
-        requestTask?.cancel()
-        requestTask = nil
-        status = ""
-        step = revising ? .review : .prompt
-    }
-    private func generate(revise: Bool) {
-        let requestedChange = revise ? changeRequest : prompt
-        let request = ScriptGeneration.request(description: requestedChange, currentScript: revise ? script : nil)
-        let chosen = provider
-        let id = UUID()
-        requestID = id; revising = revise; step = .generating; status = ""
-        requestTask = Task {
-            let worker = Task.detached {
-                // A login shell locates CLI installations configured in the user's PATH.
-                let command = chosen == "claude" ? "exec claude -p --tools '' --disallowedTools 'mcp__*'" : "exec codex exec --skip-git-repo-check --sandbox read-only -"
-                return try runProcess("/bin/zsh", ["-lc", command], timeout: 180, input: request, shouldCancel: { Task.isCancelled })
-            }
-            do {
-                let output = try await withTaskCancellationHandler(operation: { try await worker.value }, onCancel: { worker.cancel() })
-                guard !Task.isCancelled, requestID == id else { return }
-                script = try ScriptGeneration.cleanOutput(output)
-                if revise { changeRequest = "" }
-                step = .review
-            } catch {
-                guard !Task.isCancelled, requestID == id else { return }
-                status = error.localizedDescription
-                step = revise ? .review : .prompt
-            }
-            requestID = nil; requestTask = nil
-        }
+        Button {
+            NSPasteboard.general.clearContents()
+            copied = NSPasteboard.general.setString(ConfigurationPrompt.make(file: store.configurationURL), forType: .string)
+        } label: {
+            HStack { Glyph(name: copied ? "check" : "copy", size: 16); Text(copied ? "Prompt copied" : "Copy setup prompt").font(.callout.weight(.semibold)); Spacer(minLength: 0) }
+        }.buttonStyle(.plain).foregroundStyle(.purple)
     }
 }
 
