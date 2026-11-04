@@ -161,7 +161,7 @@ import AppKit
         item.menu = menu
     }
 }
-private struct ScriptMenuHeader: View {
+struct ScriptMenuHeader: View {
     let name: String
     let summary: String
     var body: some View {

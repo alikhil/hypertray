@@ -1,7 +1,14 @@
 import XCTest
+import SwiftUI
 @testable import HyperTray
 
 final class HyperTrayTests: XCTestCase {
+    @MainActor func testScriptMenuHeaderHasUsableSize() {
+        let view = NSHostingView(rootView: ScriptMenuHeader(name: "Weather", summary: "Output: 21 °C"))
+        XCTAssertGreaterThanOrEqual(view.fittingSize.width, 180)
+        XCTAssertGreaterThan(view.fittingSize.height, 20)
+        XCTAssertLessThanOrEqual(view.fittingSize.width, 280)
+    }
     func testScriptOutputTruncatesTextAndPreservesFields() throws {
         let output = try ScriptOutput.parse(Data(##"{"text":" 123456789012 ","icon":"globe","icon_color":"#abcdef"}"##.utf8))
         XCTAssertEqual(output.text, "1234567890")
