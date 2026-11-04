@@ -128,8 +128,7 @@ struct USBStatusMenuContent: View {
             }
         }
         .padding(12)
-        .background(Color(nsColor: .windowBackgroundColor).opacity(0.96), in: RoundedRectangle(cornerRadius: 12))
-        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(.white.opacity(0.08), lineWidth: 1))
+        .background(Color.clear)
         .padding(6)
     }
 }
