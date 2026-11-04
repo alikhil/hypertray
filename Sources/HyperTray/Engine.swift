@@ -49,6 +49,16 @@ func runProcess(_ executable: String, _ arguments: [String], timeout: TimeInterv
 }
 
 enum Monitor {
+    private struct PingProbe: Sendable {
+        let milliseconds: Double?
+        let error: String?
+    }
+    private static let sharedPings = SharedProbe<PingProbe>()
+    private static let sharedSites = SharedProbe<SiteProbeResult>()
+    static func invalidateProbeCache() async {
+        await sharedPings.invalidateCompleted()
+        await sharedSites.invalidateCompleted()
+    }
     static func check(_ a: Automation) async -> ResultState {
         do {
             switch a.kind {
@@ -68,18 +78,34 @@ enum Monitor {
             case .ping:
                 let host = a.host.trimmingCharacters(in: .whitespacesAndNewlines)
                 guard !host.isEmpty, host.range(of: "^[A-Za-z0-9.:_-]{1,253}$", options: .regularExpression) != nil, !host.hasPrefix("-") else { throw error("Enter a valid host name or IP address.") }
-                let output = try runProcess("/sbin/ping", ["-c", "1", "-W", "2000", host], timeout: 4, shouldCancel: { Task.isCancelled })
-                let pattern = try NSRegularExpression(pattern: "time[=<]([0-9.]+)\\s*ms")
-                guard let match = pattern.firstMatch(in: output, range: NSRange(output.startIndex..., in: output)), let range = Range(match.range(at: 1), in: output), let ms = Double(output[range]) else { throw error("Host did not respond.") }
-                return ResultState(text: a.thresholdMode ? "" : String(format: "%.0f ms", ms), detail: String(format: "%@ · %.1f ms", host, ms), good: !a.thresholdMode || ms <= a.threshold, pingMilliseconds: ms, level: (!a.thresholdMode || ms <= a.threshold) ? .all : .none)
+                let probe = await sharedPings.value(for: host) {
+                    do {
+                        let output = try runProcess("/sbin/ping", ["-c", "1", "-W", "2000", host], timeout: 4, shouldCancel: { Task.isCancelled })
+                        let pattern = try NSRegularExpression(pattern: "time[=<]([0-9.]+)\\s*ms")
+                        guard let match = pattern.firstMatch(in: output, range: NSRange(output.startIndex..., in: output)), let range = Range(match.range(at: 1), in: output), let ms = Double(output[range]) else { return PingProbe(milliseconds: nil, error: "Host did not respond.") }
+                        return PingProbe(milliseconds: ms, error: nil)
+                    } catch { return PingProbe(milliseconds: nil, error: error.localizedDescription) }
+                }
+                guard let ms = probe.value.milliseconds else { return ResultState(text: a.thresholdMode ? "" : "—", detail: probe.value.error ?? "Host did not respond.", pingProbeID: probe.id) }
+                return ResultState(text: a.thresholdMode ? "" : String(format: "%.0f ms", ms), detail: String(format: "%@ · %.1f ms", host, ms), good: !a.thresholdMode || ms <= a.threshold, pingMilliseconds: ms, pingProbeID: probe.id, level: (!a.thresholdMode || ms <= a.threshold) ? .all : .none)
             case .sites:
                 var seen = Set<String>()
                 let entries = a.sites.components(separatedBy: .newlines).map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty && seen.insert($0).inserted }.prefix(6)
                 guard !entries.isEmpty else { throw error("Add at least one URL.") }
-                let results = await SiteProbe.check(Array(entries))
-                let checks = results.map(\.check)
+                let results = await withTaskGroup(of: (Int, SiteProbeResult, UUID).self, returning: [(SiteProbeResult, UUID)].self) { group in
+                    for (index, entry) in entries.enumerated() {
+                        group.addTask {
+                            let result = await sharedSites.value(for: entry) { await SiteProbe.check([entry])[0] }
+                            return (index, result.value, result.id)
+                        }
+                    }
+                    var values: [(Int, SiteProbeResult, UUID)] = []
+                    for await result in group { values.append(result) }
+                    return values.sorted { $0.0 < $1.0 }.map { ($0.1, $0.2) }
+                }
+                let checks = results.map { result, id in var check = result.check; check.probeID = id; return check }
                 let up = checks.filter(\.ok).count
-                return ResultState(detail: results.map(\.detail).joined(separator: "\n"), good: up == entries.count, siteChecks: checks, level: up == 0 ? .none : (up == entries.count ? .all : .partial), summary: "\(up)/\(entries.count) up")
+                return ResultState(detail: results.map { $0.0.detail }.joined(separator: "\n"), good: up == entries.count, siteChecks: checks, level: up == 0 ? .none : (up == entries.count ? .all : .partial), summary: "\(up)/\(entries.count) up")
             case .usb:
                 let available = try USBScanner.scan(shouldCancel: { Task.isCancelled })
                 let checks = USBStatus.checks(available: available, selected: a.selectedDevices ?? [], legacyNames: a.devices)

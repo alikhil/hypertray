@@ -82,7 +82,7 @@ import AppKit
                     let result = await withTaskCancellationHandler(operation: { await worker.value }, onCancel: { worker.cancel() })
                     guard !Task.isCancelled, let self else { return }
                     self.results[id] = result
-                    if automation.kind == .ping { self.history.recordPing(host: automation.host, milliseconds: result.pingMilliseconds) }
+                    if automation.kind == .ping { self.history.recordPing(host: automation.host, milliseconds: result.pingMilliseconds, probeID: result.pingProbeID) }
                     if automation.kind == .sites { self.history.recordSites(result.siteChecks) }
                     self.update(automation, result)
                     let elapsed = ProcessInfo.processInfo.systemUptime - started
@@ -106,6 +106,12 @@ import AppKit
         }
     }
     func refreshNow() {
+        Task {
+            await Monitor.invalidateProbeCache()
+            restartMonitors()
+        }
+    }
+    private func restartMonitors() {
         for id in Array(scheduled.keys) {
             retireMonitor(id)
             popoverHandlers.removeValue(forKey: id)?.popover.close()

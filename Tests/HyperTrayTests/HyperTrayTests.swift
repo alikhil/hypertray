@@ -85,6 +85,70 @@ final class HyperTrayTests: XCTestCase {
         XCTAssertNil(history.availability(url: "https://removed.example/", at: now))
     }
 
+    func testSharedProbesCoalesceAndRecordOnce() async {
+        let shared = SharedProbe<Int>()
+        let counter = SharedProbeCounter()
+        let operation: @Sendable () async -> Int = {
+            await counter.increment()
+            try? await Task.sleep(nanoseconds: 100_000_000)
+            return 42
+        }
+        async let a = shared.value(for: "target", operation: operation)
+        async let b = shared.value(for: "target", operation: operation)
+        let (first, second) = await (a, b)
+        XCTAssertEqual(first.id, second.id)
+        XCTAssertEqual(first.value, 42)
+        let count = await counter.count
+        XCTAssertEqual(count, 1)
+        var history = History()
+        history.recordPing(host: "target", milliseconds: 42, probeID: first.id)
+        history.recordPing(host: "target", milliseconds: 42, probeID: second.id)
+        XCTAssertEqual(history.pingSamples(host: "target").count, 1)
+        let site = SiteCheck(url: "target", ok: true, probeID: first.id)
+        history.recordSites([site]); history.recordSites([site])
+        XCTAssertEqual(history.sites["target"]?.count, 1)
+        await shared.invalidateCompleted()
+        let refreshed = await shared.value(for: "target", operation: operation)
+        XCTAssertNotEqual(first.id, refreshed.id)
+        let refreshedCount = await counter.count
+        XCTAssertEqual(refreshedCount, 2)
+    }
+
+    func testSharedProbeOneCancelledWaiterDoesNotCancelOther() async {
+        let shared = SharedProbe<Int>()
+        let operation: @Sendable () async -> Int = {
+            do { try await Task.sleep(nanoseconds: 150_000_000); return 42 }
+            catch { return -1 }
+        }
+        let first = Task { await shared.value(for: "target", operation: operation) }
+        try? await Task.sleep(nanoseconds: 20_000_000)
+        let second = Task { await shared.value(for: "target", operation: operation) }
+        try? await Task.sleep(nanoseconds: 20_000_000)
+        first.cancel()
+        let result = await second.value
+        XCTAssertEqual(result.value, 42)
+        _ = await first.value
+    }
+
+    func testSharedProbeStopsWhenAllWaitersCancel() async {
+        let shared = SharedProbe<Int>()
+        let task = Task {
+            await shared.value(for: "target") {
+                do { try await Task.sleep(nanoseconds: 3_000_000_000); return 42 }
+                catch { return -1 }
+            }
+        }
+        try? await Task.sleep(nanoseconds: 40_000_000)
+        let started = Date()
+        task.cancel()
+        let result = await task.value
+        XCTAssertEqual(result.value, -1)
+        XCTAssertLessThan(Date().timeIntervalSince(started), 1)
+        let next = await shared.value(for: "target") { 7 }
+        XCTAssertEqual(next.value, 7)
+        XCTAssertNotEqual(next.id, result.id)
+    }
+
     func testBundledLucideLibraryIncludesOriginalNamesAndAliases() throws {
         XCTAssertGreaterThan(Lucide.names.count, 1800)
         XCTAssertNotNil(Lucide.image("webcam"))
@@ -327,4 +391,9 @@ private actor ProbeTracker {
         active -= 1
         switch request.url?.host { case "up.example": return 200; case "down.example": return 503; default: return nil }
     }
+}
+
+private actor SharedProbeCounter {
+    private(set) var count = 0
+    func increment() { count += 1 }
 }

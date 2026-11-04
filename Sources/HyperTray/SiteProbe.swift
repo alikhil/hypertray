@@ -1,7 +1,7 @@
 import Foundation
 import Darwin
 
-struct SiteProbeResult {
+struct SiteProbeResult: Sendable {
     let check: SiteCheck
     let detail: String
 }

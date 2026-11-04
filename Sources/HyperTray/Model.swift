@@ -66,6 +66,7 @@ struct ResultState {
     var icon: String? = nil
     var color: String? = nil
     var pingMilliseconds: Double? = nil
+    var pingProbeID: UUID? = nil
     var siteChecks: [SiteCheck] = []
     var deviceChecks: [DeviceCheck] = []
     var level: StatusLevel = .none
@@ -78,10 +79,11 @@ struct USBDevice: Codable, Identifiable, Equatable {
     var manufacturer: String? = nil
 }
 
-struct SiteCheck: Equatable, Identifiable {
+struct SiteCheck: Equatable, Identifiable, Sendable {
     var id: String { url }
     var url: String
     var ok: Bool
+    var probeID: UUID? = nil
 }
 struct PingSample: Identifiable {
     let id = UUID()
@@ -95,6 +97,8 @@ struct SiteSample {
 struct History {
     private(set) var pings: [String: [PingSample]] = [:]
     private(set) var sites: [String: [SiteSample]] = [:]
+    private var lastPingProbes: [String: UUID] = [:]
+    private var lastSiteProbes: [String: UUID] = [:]
     mutating func retainMonitoredTargets(_ automations: [Automation]) {
         let hosts = Set(automations.filter { $0.kind == .ping }.map(\.host))
         let urls = Set(automations.filter { $0.kind == .sites }.flatMap { automation in
@@ -103,14 +107,20 @@ struct History {
         })
         pings = pings.filter { hosts.contains($0.key) }
         sites = sites.filter { urls.contains($0.key) }
+        lastPingProbes = lastPingProbes.filter { hosts.contains($0.key) }
+        lastSiteProbes = lastSiteProbes.filter { urls.contains($0.key) }
     }
-    mutating func recordPing(host: String, milliseconds: Double?, at now: Date = Date()) {
+    mutating func recordPing(host: String, milliseconds: Double?, probeID: UUID? = nil, at now: Date = Date()) {
+        if let probeID, lastPingProbes[host] == probeID { return }
+        if let probeID { lastPingProbes[host] = probeID }
         var samples = pings[host, default: []].filter { $0.time >= now.addingTimeInterval(-900) }
         samples.append(PingSample(time: now, milliseconds: milliseconds))
         pings[host] = samples
     }
     mutating func recordSites(_ checks: [SiteCheck], at now: Date = Date()) {
         for check in checks {
+            if let probeID = check.probeID, lastSiteProbes[check.url] == probeID { continue }
+            if let probeID = check.probeID { lastSiteProbes[check.url] = probeID }
             var samples = sites[check.url, default: []].filter { $0.time >= now.addingTimeInterval(-86400) }
             samples.append(SiteSample(time: now, ok: check.ok))
             sites[check.url] = samples
