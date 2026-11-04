@@ -43,6 +43,7 @@ import AppKit
     private func commit(_ updated: [Automation]) throws {
         try repository.save(updated)
         automations = updated
+        history.retainMonitoredTargets(updated)
         message = ""
         refresh()
     }

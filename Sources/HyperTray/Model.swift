@@ -95,6 +95,15 @@ struct SiteSample {
 struct History {
     private(set) var pings: [String: [PingSample]] = [:]
     private(set) var sites: [String: [SiteSample]] = [:]
+    mutating func retainMonitoredTargets(_ automations: [Automation]) {
+        let hosts = Set(automations.filter { $0.kind == .ping }.map(\.host))
+        let urls = Set(automations.filter { $0.kind == .sites }.flatMap { automation in
+            automation.sites.components(separatedBy: .newlines)
+                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+        })
+        pings = pings.filter { hosts.contains($0.key) }
+        sites = sites.filter { urls.contains($0.key) }
+    }
     mutating func recordPing(host: String, milliseconds: Double?, at now: Date = Date()) {
         var samples = pings[host, default: []].filter { $0.time >= now.addingTimeInterval(-900) }
         samples.append(PingSample(time: now, milliseconds: milliseconds))

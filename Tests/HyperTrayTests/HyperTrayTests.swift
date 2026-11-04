@@ -70,6 +70,21 @@ final class HyperTrayTests: XCTestCase {
         XCTAssertNil(history.availability(url: "missing", at: now))
     }
 
+    func testHistoryRetainsTargetsStillUsedByAnotherAutomation() {
+        let now = Date()
+        var history = History()
+        history.recordPing(host: "shared", milliseconds: 10, at: now)
+        history.recordPing(host: "removed", milliseconds: 20, at: now)
+        history.recordSites([SiteCheck(url: "https://shared.example/", ok: true), SiteCheck(url: "https://removed.example/", ok: false)], at: now)
+        var ping = Automation(kind: .ping); ping.host = "shared"; ping.enabled = false
+        var site = Automation(kind: .sites); site.sites = "https://shared.example/"
+        history.retainMonitoredTargets([ping, site])
+        XCTAssertEqual(history.pingSamples(host: "shared", at: now).count, 1)
+        XCTAssertTrue(history.pingSamples(host: "removed", at: now).isEmpty)
+        XCTAssertEqual(history.availability(url: "https://shared.example/", at: now), 100)
+        XCTAssertNil(history.availability(url: "https://removed.example/", at: now))
+    }
+
     func testBundledLucideLibraryIncludesOriginalNamesAndAliases() throws {
         XCTAssertGreaterThan(Lucide.names.count, 1800)
         XCTAssertNotNil(Lucide.image("webcam"))
