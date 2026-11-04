@@ -242,6 +242,47 @@ final class HyperTrayTests: XCTestCase {
         XCTAssertEqual(checks.map(\.connected), [true, true, false])
     }
 
+    func testUnreadableConfigurationCannotBeOverwritten() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let file = directory.appendingPathComponent("automations.json")
+        let damaged = Data("not valid JSON".utf8)
+        try damaged.write(to: file)
+        let repository = ConfigurationRepository(file: file)
+        XCTAssertThrowsError(try repository.load())
+        XCTAssertThrowsError(try repository.save([Automation(kind: .ping)]))
+        XCTAssertEqual(try Data(contentsOf: file), damaged)
+    }
+    func testConfigurationDetectsExternalChanges() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let file = directory.appendingPathComponent("automations.json")
+        let first = ConfigurationRepository(file: file), second = ConfigurationRepository(file: file)
+        XCTAssertTrue(try first.load().isEmpty)
+        let original = Automation(kind: .ping)
+        try first.save([original])
+        XCTAssertEqual(try second.load(), [original])
+        var changed = original; changed.name = "Updated elsewhere"
+        try second.save([changed])
+        XCTAssertThrowsError(try first.save([]))
+        XCTAssertEqual(try JSONDecoder().decode([Automation].self, from: Data(contentsOf: file)), [changed])
+    }
+    func testFailedConfigurationWriteCanBeRetried() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let parent = directory.appendingPathComponent("parent")
+        let repository = ConfigurationRepository(file: parent.appendingPathComponent("automations.json"))
+        XCTAssertTrue(try repository.load().isEmpty)
+        try Data("blocker".utf8).write(to: parent)
+        XCTAssertThrowsError(try repository.save([Automation(kind: .ping)]))
+        try FileManager.default.removeItem(at: parent)
+        let automation = Automation(kind: .ping)
+        try repository.save([automation])
+        XCTAssertEqual(try repository.load(), [automation])
+    }
+
 }
 
 private actor ProbeTracker {

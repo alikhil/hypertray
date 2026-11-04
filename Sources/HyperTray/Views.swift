@@ -21,13 +21,13 @@ struct MainView: View {
             sidebar.frame(width: 200)
             Divider()
             VStack(spacing: 0) {
-                if let draft = Binding($creation) {
-                    EditorView(automation: draft, result: nil, openAI: $openAI, isNew: true, save: {
-                        guard let automation = creation else { return }
-                        store.automations.append(automation); creation = nil; store.selected = automation.id; store.save()
-                    }, back: { creation = nil }, delete: { creation = nil }).id(draft.wrappedValue.id)
-                } else if let id = store.selected, let index = store.automations.firstIndex(where: { $0.id == id }) {
-                    EditorView(automation: $store.automations[index], result: store.results[id], openAI: $openAI, isNew: false, save: store.save, back: { store.selected = nil }, delete: { store.delete(id) }).id(id)
+                if let draft = creation {
+                    EditorView(automation: draft, result: nil, openAI: $openAI, isNew: true, save: { updated in
+                        guard store.saveAutomation(updated) else { return false }
+                        creation = nil; store.selected = updated.id; return true
+                    }, back: { creation = nil }, delete: { creation = nil }).id(draft.id)
+                } else if let id = store.selected, let automation = store.automations.first(where: { $0.id == id }) {
+                    EditorView(automation: automation, result: store.results[id], openAI: $openAI, isNew: false, save: store.saveAutomation, back: { store.selected = nil }, delete: { store.delete(id) }).id(id)
                 } else { HomeView(create: { beginCreation($0) }, createWithAI: { beginCreation(.script); openAI = true }) }
             }.frame(maxWidth: .infinity, maxHeight: .infinity)
         }.background(pageColor)
@@ -124,11 +124,11 @@ struct HomeView: View {
 }
 struct EditorView: View {
     @EnvironmentObject private var store: Store
-    @Binding var automation: Automation
+    let automation: Automation
     let result: ResultState?
     @Binding var openAI: Bool
     let isNew: Bool
-    let save: () -> Void
+    let save: (Automation) -> Bool
     let back: () -> Void
     let delete: () -> Void
     @State private var draft: Automation
@@ -139,8 +139,8 @@ struct EditorView: View {
     @State private var validationMessage: String?
     @State private var availableUSB: [USBDevice] = []
     @State private var usbError = ""
-    init(automation: Binding<Automation>, result: ResultState?, openAI: Binding<Bool>, isNew: Bool, save: @escaping () -> Void, back: @escaping () -> Void, delete: @escaping () -> Void) {
-        _automation = automation; self.result = result; _openAI = openAI; self.isNew = isNew; self.save = save; self.back = back; self.delete = delete; _draft = State(initialValue: automation.wrappedValue); _siteRows = State(initialValue: automation.wrappedValue.sites.components(separatedBy: .newlines).filter { !$0.isEmpty }.map { SiteRow(value: $0) })
+    init(automation: Automation, result: ResultState?, openAI: Binding<Bool>, isNew: Bool, save: @escaping (Automation) -> Bool, back: @escaping () -> Void, delete: @escaping () -> Void) {
+        self.automation = automation; self.result = result; _openAI = openAI; self.isNew = isNew; self.save = save; self.back = back; self.delete = delete; _draft = State(initialValue: automation); _siteRows = State(initialValue: automation.sites.components(separatedBy: .newlines).filter { !$0.isEmpty }.map { SiteRow(value: $0) })
     }
     var body: some View {
         VStack(spacing: 0) {
@@ -197,8 +197,7 @@ struct EditorView: View {
                 siteRows = normalized.map { SiteRow(value: $0) }
             } catch { validationMessage = error.localizedDescription; return }
         }
-        automation = draft
-        save()
+        _ = save(draft)
     }
     private func section<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
         VStack(alignment: .leading, spacing: 12) { Text(title).font(.headline); VStack(spacing: 0, content: content).padding(16).frame(maxWidth: .infinity, alignment: .leading).background(panelColor, in: RoundedRectangle(cornerRadius: 12)) }

@@ -13,29 +13,40 @@ import AppKit
     private var scheduled: [UUID: Automation] = [:]
     private var retiring: [UUID: Task<Void, Never>] = [:]
     private var retirementTokens: [UUID: UUID] = [:]
-    private let file: URL
+    private let repository: ConfigurationRepository
     init() {
         let dir = ProcessInfo.processInfo.environment["HYPERTRAY_DATA_DIR"].map { URL(fileURLWithPath: $0, isDirectory: true) } ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("HyperTray", isDirectory: true)
-        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        file = dir.appendingPathComponent("automations.json")
-        if let data = try? Data(contentsOf: file) { do { automations = try JSONDecoder().decode([Automation].self, from: data) } catch { message = "Could not read saved automations: \(error.localizedDescription)" } }
+        repository = ConfigurationRepository(file: dir.appendingPathComponent("automations.json"))
+        do { automations = try repository.load() }
+        catch { message = "Could not read saved automations: \(error.localizedDescription). Your existing file has not been changed." }
         selected = automations.first?.id
         refresh()
     }
-    func save() {
-        do { try JSONEncoder.pretty.encode(automations).write(to: file, options: .atomic); message = "" } catch { message = "Could not save: \(error.localizedDescription)" }
-        refresh()
+    @discardableResult func saveAutomation(_ automation: Automation) -> Bool {
+        var updated = automations
+        if let index = updated.firstIndex(where: { $0.id == automation.id }) { updated[index] = automation }
+        else { updated.append(automation) }
+        do { try commit(updated); return true }
+        catch { message = "Could not save: \(error.localizedDescription)"; return false }
     }
     func importGlaze(_ incoming: [Automation], paused: Bool) throws -> (added: Int, skipped: Int) {
         let merged = GlazeImport.merge(existing: automations, incoming: incoming, paused: paused)
         guard merged.added > 0 else { return (0, merged.skipped) }
-        // Commit to disk first so an error cannot leave the UI and persisted store out of sync.
-        try JSONEncoder.pretty.encode(merged.automations).write(to: file, options: .atomic)
-        automations = merged.automations
-        refresh()
+        try commit(merged.automations)
         return (merged.added, merged.skipped)
     }
-    func delete(_ id: UUID) { automations.removeAll { $0.id == id }; selected = automations.first?.id; save() }
+    func delete(_ id: UUID) {
+        do {
+            try commit(automations.filter { $0.id != id })
+            selected = automations.first?.id
+        } catch { message = "Could not delete: \(error.localizedDescription)" }
+    }
+    private func commit(_ updated: [Automation]) throws {
+        try repository.save(updated)
+        automations = updated
+        message = ""
+        refresh()
+    }
     func refresh() {
         var desired: [UUID: Automation] = [:]
         for automation in automations where automation.enabled { desired[automation.id] = automation }
