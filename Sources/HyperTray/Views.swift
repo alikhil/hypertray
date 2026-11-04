@@ -62,9 +62,19 @@ struct MainView: View {
             catch { importMessage = "Could not read the Glaze store: \(error.localizedDescription)" }
         }
     }
+    private var creationMenuItems: some View {
+        ForEach([Kind.usb, .ping, .sites, .script]) { kind in
+            Button { beginCreation(kind) } label: { Label { Text(kind.cardTitle) } icon: { Glyph(name: kind.symbol, size: 16).accessibilityHidden(true) } }
+                .accessibilityLabel(kind.cardTitle)
+        }
+    }
     private var sidebar: some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack { Text("HyperTray").font(.headline); Spacer(); Button { creation = nil; store.selected = nil } label: { Glyph(name: "plus", size: 16) }.buttonStyle(.borderless).help("New automation") }.padding(16)
+            HStack {
+                Text("HyperTray").font(.headline); Spacer()
+                Menu { creationMenuItems } label: { Glyph(name: "plus", size: 16).accessibilityHidden(true) }
+                    .menuStyle(.borderlessButton).fixedSize().accessibilityLabel("New automation").help("New automation")
+            }.padding(16)
             Divider()
             if store.automations.isEmpty {
                 VStack(alignment: .leading, spacing: 4) { Text("No automations").font(.callout.weight(.medium)); Text("Create one to drive a menu-bar icon.").font(.caption).foregroundStyle(.secondary) }.padding(16)
@@ -86,7 +96,8 @@ struct MainView: View {
                 }.padding(10)
             }
             Spacer(minLength: 0)
-            Button { creation = nil; store.selected = nil } label: { HStack { Glyph(name: "plus", size: 15); Text("New Automation"); Spacer() }.padding(10).contentShape(Rectangle()) }.buttonStyle(.plain).padding(.horizontal, 10)
+            Menu { creationMenuItems } label: { HStack { Glyph(name: "plus", size: 15).accessibilityHidden(true); Text("New Automation"); Spacer() }.padding(10).contentShape(Rectangle()) }
+                .menuStyle(.borderlessButton).accessibilityLabel("New Automation").padding(.horizontal, 10)
             Button("Import from Glaze…", action: chooseGlazeStore).buttonStyle(.link).font(.caption).padding(.horizontal, 20).padding(.bottom, 14)
         }.background(panelColor)
     }
@@ -402,18 +413,36 @@ struct IconPicker: View {
     @Environment(\.dismiss) private var dismiss
     @Binding var selection: String
     @State private var query = ""
-    var filtered: [String] { query.isEmpty ? Lucide.names : Lucide.names.filter { $0.localizedCaseInsensitiveContains(query) } }
+    private var filtered: [String] { Lucide.search(query) }
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("Choose Icon").font(.title2.bold()); Text("Search the icon library.").foregroundStyle(.secondary)
-            TextField("Search icons", text: $query).textFieldStyle(.roundedBorder)
-            ScrollView { LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 8), spacing: 6) {
-                ForEach(filtered, id: \.self) { name in Button { selection = name; dismiss() } label: { Glyph(name: name, size: 22).frame(maxWidth: .infinity).frame(height: 42).background(selection == name ? Color.accentColor.opacity(0.2) : Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 7)) }.buttonStyle(.plain).help(name).accessibilityLabel(name) }
-            } }
+            Text("Choose Icon").font(.title2.bold())
+            Text("Search the icon library.").foregroundStyle(.secondary)
+            TextField("Search icons…", text: $query).textFieldStyle(.roundedBorder).onSubmit { if let first = filtered.first { choose(first) } }
+            ScrollView {
+                if filtered.isEmpty {
+                    Text("No icons found.").foregroundStyle(.secondary).frame(maxWidth: .infinity).padding(20)
+                } else {
+                    LazyVStack(spacing: 2) {
+                        ForEach(filtered, id: \.self) { name in
+                            Button { choose(name) } label: {
+                                HStack(spacing: 12) {
+                                    Glyph(name: name, size: 17).accessibilityHidden(true)
+                                    Text(name); Spacer()
+                                    if Lucide.canonical(selection) == name { Glyph(name: "check", size: 16).accessibilityHidden(true) }
+                                }.padding(.horizontal, 10).padding(.vertical, 8).contentShape(Rectangle())
+                                    .background(Lucide.canonical(selection) == name ? Color.accentColor.opacity(0.14) : .clear, in: RoundedRectangle(cornerRadius: 6))
+                            }.buttonStyle(.plain).accessibilityLabel(name)
+                        }
+                    }
+                }
+            }
             HStack { Text("\(filtered.count) icons").font(.caption).foregroundStyle(.secondary); Spacer(); Button("Cancel") { dismiss() } }
         }.padding(20).frame(width: 520, height: 480)
     }
+    private func choose(_ name: String) { selection = name; dismiss() }
 }
+
 struct AIView: View {
     @Environment(\.dismiss) var dismiss
     @Binding var path: String

@@ -75,6 +75,8 @@ final class HyperTrayTests: XCTestCase {
         XCTAssertNotNil(Lucide.image("webcam"))
         XCTAssertNotNil(Lucide.image("alarm-check"))
         XCTAssertNotNil(Lucide.image("bitcoin"))
+        XCTAssertEqual(Lucide.search("  WEBCAM  "), ["webcam"])
+        XCTAssertTrue(Lucide.search("not-a-real-icon-name").isEmpty)
         XCTAssertEqual(Lucide.canonical("cable.connector"), "usb")
     }
 
