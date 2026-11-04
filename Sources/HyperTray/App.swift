@@ -1,5 +1,6 @@
 import SwiftUI
 import AppKit
+import Sparkle
 
 @MainActor final class Store: ObservableObject {
     @Published var automations: [Automation] = []
@@ -251,12 +252,25 @@ extension NSColor { convenience init(hex: String) { let s = hex.trimmingCharacte
         WindowGroup("HyperTray") { MainView().environmentObject(store).frame(minWidth: 760, minHeight: 520).preferredColorScheme(colorScheme) }
             .windowStyle(.hiddenTitleBar)
             .defaultSize(width: 1050, height: 740)
-            .commands { CommandGroup(replacing: .newItem) {} }
+            .commands {
+                CommandGroup(replacing: .newItem) {}
+                CommandGroup(after: .appInfo) {
+                    Button("Check for Updates…") {
+                        NSApp.sendAction(#selector(AppDelegate.checkForUpdates(_:)), to: NSApp.delegate, from: nil)
+                    }
+                }
+            }
         Settings { SettingsView().preferredColorScheme(colorScheme) }
     }
 }
 final class AppDelegate: NSObject, NSApplicationDelegate {
+    private var updaterController: SPUStandardUpdaterController?
+
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        updaterController = SPUStandardUpdaterController(startingUpdater: true, updaterDelegate: nil, userDriverDelegate: nil)
+    }
+    @objc func checkForUpdates(_ sender: Any?) { updaterController?.checkForUpdates(sender) }
     @objc func showWindow() {
         NSApp.activate(ignoringOtherApps: true)
         let window = NSApp.windows.first { $0.title == "HyperTray" && $0.canBecomeKey } ?? NSApp.windows.first { $0.canBecomeKey }
