@@ -241,6 +241,11 @@ struct EditorView: View {
     private func saveDraft() {
         if draft.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { draft.name = automation.name }
         if draft.kind == .script { draft.interval = min(86_400, max(30, draft.interval.isFinite ? draft.interval : 60)) }
+        if draft.kind == .ping {
+            draft.threshold = min(10_000, max(10, draft.threshold.isFinite ? draft.threshold.rounded() : 200))
+            let host = draft.host.trimmingCharacters(in: .whitespacesAndNewlines)
+            draft.host = host.isEmpty ? "1.1.1.1" : host
+        }
         if draft.kind == .sites {
             do {
                 let normalized = try SiteInput.normalize(siteRows.map(\.value))
@@ -259,12 +264,11 @@ struct EditorView: View {
     @ViewBuilder private var configuration: some View {
         switch draft.kind {
         case .ping:
-            section("Ping Settings") {
-                settingRow("Host", subtitle: "Hostname or IP address to monitor.") { TextField("Host", text: $draft.host).textFieldStyle(.roundedBorder).frame(width: 220) }
+            section("Ping") {
+                settingRow("Host", subtitle: "A hostname or IP address, e.g. 1.1.1.1 or example.com.") { TextField("1.1.1.1", text: $draft.host).textFieldStyle(.roundedBorder).frame(width: 220) }
                 Divider()
-                settingRow("Display") { Picker("Display", selection: $draft.thresholdMode) { Text("Latency").tag(false); Text("Threshold").tag(true) }.labelsHidden().pickerStyle(.segmented).frame(width: 220) }
-                if draft.thresholdMode { settingRow("Threshold (ms)") { TextField("Threshold", value: $draft.threshold, format: .number).textFieldStyle(.roundedBorder).frame(width: 100) } }
-                settingRow("Refresh interval (seconds)") { TextField("Interval", value: $draft.interval, format: .number).textFieldStyle(.roundedBorder).frame(width: 100) }
+                settingRow("Mode", subtitle: draft.thresholdMode ? "Light up the icon when latency is under the threshold." : "Show the round-trip time as text in the menu bar.") { Picker("Mode", selection: $draft.thresholdMode) { Text("Show ms").tag(false); Text("Below threshold").tag(true) }.labelsHidden().pickerStyle(.segmented).frame(width: 220) }
+                if draft.thresholdMode { settingRow("Threshold (ms)", subtitle: "Latency at or below this counts as good.") { TextField("Threshold", value: $draft.threshold, format: .number).textFieldStyle(.roundedBorder).frame(width: 100) } }
             }
             if !isNew {
                 section("Latency (last 15 minutes)") {
@@ -285,7 +289,6 @@ struct EditorView: View {
                     }
                     Button { siteRows.append(SiteRow(value: "")) } label: { HStack { Glyph(name: "plus", size: 14); Text("Add Site") } }.disabled(siteRows.count >= SiteInput.maximum)
                     if siteRows.count >= SiteInput.maximum { Text("Site limit reached.").font(.caption).foregroundStyle(.secondary) }
-                    settingRow("Refresh interval (seconds)") { TextField("Interval", value: $draft.interval, format: .number).textFieldStyle(.roundedBorder).frame(width: 100) }
                 }
             }
             if !isNew, let checks = result?.siteChecks, !checks.isEmpty {
