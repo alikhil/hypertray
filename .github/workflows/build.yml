@@ -12,7 +12,7 @@ jobs:
   build:
     runs-on: macos-15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Build and package HyperTray
         run: ./scripts/build-app.sh
       - name: Verify app bundle metadata and embedded updater
@@ -24,7 +24,7 @@ jobs:
           test -f "$APP/Contents/Resources/Credits.html"
           codesign --verify --deep --strict "$APP"
       - name: Save packaged app
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: HyperTray-macos-${{ github.sha }}
           path: .build-app/HyperTray.app
