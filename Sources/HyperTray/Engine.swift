@@ -82,20 +82,10 @@ enum Monitor {
                 return ResultState(detail: results.map(\.detail).joined(separator: "\n"), good: up == entries.count, siteChecks: checks, level: up == 0 ? .none : (up == entries.count ? .all : .partial), summary: "\(up)/\(entries.count) up")
             case .usb:
                 let available = try USBScanner.scan(shouldCancel: { Task.isCancelled })
-                let selected = a.selectedDevices ?? []
-                if !selected.isEmpty {
-                    let connected = Set(available.map(\.id))
-                    let count = selected.filter { connected.contains($0.id) }.count
-                    let checks = selected.map { DeviceCheck(id: $0.id, name: $0.name, connected: connected.contains($0.id)) }
-                    return ResultState(detail: checks.map { "\($0.name): \($0.connected ? "connected" : "not found")" }.joined(separator: "\n"), good: count == selected.count, deviceChecks: checks, level: count == 0 ? .none : (count == selected.count ? .all : .partial), summary: "\(count)/\(selected.count) connected")
-                }
-                // Preserve configurations from releases that stored names only.
-                let names = a.devices.components(separatedBy: .newlines).map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
-                guard !names.isEmpty else { throw error("Select at least one USB device.") }
-                let connected = Set(available.map { $0.name.lowercased() })
-                let count = names.filter { connected.contains($0.lowercased()) }.count
-                let checks = names.map { DeviceCheck(id: $0, name: $0, connected: connected.contains($0.lowercased())) }
-                return ResultState(detail: checks.map { "\($0.name): \($0.connected ? "connected" : "not found")" }.joined(separator: "\n"), good: count == names.count, deviceChecks: checks, level: count == 0 ? .none : (count == names.count ? .all : .partial), summary: "\(count)/\(names.count) connected")
+                let checks = USBStatus.checks(available: available, selected: a.selectedDevices ?? [], legacyNames: a.devices)
+                guard !checks.isEmpty else { throw error("Select at least one USB device.") }
+                let count = checks.filter(\.connected).count
+                return ResultState(detail: checks.map { "\($0.name): \($0.connected ? "connected" : "not found")" }.joined(separator: "\n"), good: count == checks.count, deviceChecks: checks, level: count == 0 ? .none : (count == checks.count ? .all : .partial), summary: "\(count)/\(checks.count) connected")
             case .notifications:
                 guard AXIsProcessTrusted() else { throw error("Enable Accessibility access in System Settings to read Dock badges.") }
                 guard !a.appName.isEmpty else { throw error("Enter a Dock app name.") }
@@ -147,11 +137,27 @@ enum USBScanner {
                 let serial = (node["USB Serial Number"] as? String) ?? (node["kUSBSerialNumberString"] as? String)
                 let location = (node["locationID"] as? NSNumber)?.stringValue ?? ""
                 let id = "\(vendor.map { String(format: "0x%04x", $0) } ?? "")|\(product.map { String(format: "0x%04x", $0) } ?? "")|\(serial.flatMap { $0.isEmpty ? nil : $0 } ?? location)"
-                devices[id] = USBDevice(id: id, name: name)
+                let manufacturer = (node["USB Vendor Name"] as? String) ?? (node["kUSBVendorString"] as? String)
+                devices[id] = USBDevice(id: id, name: name, manufacturer: manufacturer)
             }
             for child in node["IORegistryEntryChildren"] as? [Any] ?? [] { visit(child) }
         }
         if let roots = root as? [Any] { roots.forEach(visit) } else { visit(root) }
         return devices.values.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+    }
+}
+
+/// Includes name-only monitors created by early Swift builds without discarding them.
+enum USBStatus {
+    static func legacyNames(_ value: String) -> [String] {
+        var seen = Set<String>()
+        return value.components(separatedBy: .newlines).map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty && seen.insert($0.lowercased()).inserted }
+    }
+    static func checks(available: [USBDevice], selected: [USBDevice], legacyNames: String) -> [DeviceCheck] {
+        let ids = Set(available.map(\.id))
+        let names = Set(available.map { $0.name.lowercased() })
+        let modern = selected.map { DeviceCheck(id: $0.id, name: $0.name, connected: ids.contains($0.id)) }
+        let legacy = self.legacyNames(legacyNames).map { DeviceCheck(id: "legacy:" + $0.lowercased(), name: $0, connected: names.contains($0.lowercased())) }
+        return modern + legacy
     }
 }

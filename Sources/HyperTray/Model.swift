@@ -75,6 +75,7 @@ struct ResultState {
 struct USBDevice: Codable, Identifiable, Equatable {
     var id: String
     var name: String
+    var manufacturer: String? = nil
 }
 
 struct SiteCheck: Equatable, Identifiable {

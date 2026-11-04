@@ -24,12 +24,12 @@ final class HyperTrayTests: XCTestCase {
     }
     func testUSBRegistryParsesOnlyDeviceNodesAndUsesStableIdentity() throws {
         let tree: [String: Any] = ["IOObjectClass": "Root", "USB Product Name": "Not a device", "IORegistryEntryChildren": [
-            ["IOObjectClass": "IOUSBHostDevice", "USB Product Name": "Camera", "idVendor": 1133, "idProduct": 42, "USB Serial Number": "serial", "locationID": 123],
+            ["IOObjectClass": "IOUSBHostDevice", "USB Product Name": "Camera", "USB Vendor Name": "Vendor", "idVendor": 1133, "idProduct": 42, "USB Serial Number": "serial", "locationID": 123],
             ["IOObjectClass": "IOUSBDevice", "kUSBProductString": "Keyboard", "idVendor": 12, "idProduct": 34, "locationID": 456],
             ["IOObjectClass": "Other", "USB Product Name": "Ignored"]
         ]]
         let data = try PropertyListSerialization.data(fromPropertyList: tree, format: .xml, options: 0)
-        XCTAssertEqual(try USBScanner.parse(data), [USBDevice(id: "0x046d|0x002a|serial", name: "Camera"), USBDevice(id: "0x000c|0x0022|456", name: "Keyboard")])
+        XCTAssertEqual(try USBScanner.parse(data), [USBDevice(id: "0x046d|0x002a|serial", name: "Camera", manufacturer: "Vendor"), USBDevice(id: "0x000c|0x0022|456", name: "Keyboard")])
     }
     func testProcessReportsStderrOnFailureEvenWithStdout() throws {
         XCTAssertThrowsError(try runProcess("/bin/bash", ["-c", "echo partial; echo useful-error >&2; exit 3"])) { error in
@@ -230,6 +230,13 @@ final class HyperTrayTests: XCTestCase {
         let code = await HeaderProbe().fetch(URLRequest(url: url))
         XCTAssertEqual(code, 200)
         XCTAssertLessThan(Date().timeIntervalSince(started), 3)
+    }
+
+    func testUSBStatusPreservesLegacyNameSelectionsAlongsideDeviceIDs() {
+        let available = [USBDevice(id: "one", name: "Camera"), USBDevice(id: "two", name: "Keyboard")]
+        let checks = USBStatus.checks(available: available, selected: [USBDevice(id: "one", name: "Camera")], legacyNames: "Keyboard\n Missing \nkeyboard")
+        XCTAssertEqual(checks.map(\.name), ["Camera", "Keyboard", "Missing"])
+        XCTAssertEqual(checks.map(\.connected), [true, true, false])
     }
 
 }

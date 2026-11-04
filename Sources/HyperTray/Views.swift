@@ -176,7 +176,14 @@ struct EditorView: View {
                     }
                 }.frame(maxWidth: 630, alignment: .leading).padding(32).frame(maxWidth: .infinity)
             }
-        }.onAppear { if draft.kind == .usb { scanUSB() }; if openAI && draft.kind == .script { showAI = true; openAI = false } }
+        }.onAppear { if openAI && draft.kind == .script { showAI = true; openAI = false } }
+        .task(id: draft.kind) {
+            guard draft.kind == .usb else { return }
+            while !Task.isCancelled {
+                await scanUSB()
+                try? await Task.sleep(nanoseconds: 4_000_000_000)
+            }
+        }
         .sheet(isPresented: $showAI) { AIView(path: $draft.scriptPath) }
         .sheet(isPresented: $showIcons) { IconPicker(selection: $draft.icon) }
         .confirmationDialog("Delete this automation?", isPresented: $confirmDelete) { Button("Delete", role: .destructive, action: delete) }
@@ -246,16 +253,55 @@ struct EditorView: View {
                 }
             }
         case .usb:
-            section("Monitored Devices (\((draft.selectedDevices ?? []).count))") {
+            section("Monitored Devices (\((draft.selectedDevices ?? []).count + USBStatus.legacyNames(draft.devices).count))") {
                 VStack(alignment: .leading, spacing: 10) {
                     Text("The icon turns on once every selected device is connected.").font(.caption).foregroundStyle(.secondary)
-                    if !draft.devices.isEmpty && (draft.selectedDevices ?? []).isEmpty { Text("Previously configured names: \(draft.devices). Select devices to use stable identifiers.").font(.caption).foregroundStyle(.secondary) }
-                    if !usbError.isEmpty { Text(usbError).foregroundStyle(.red) }
-                    ForEach(usbChoices) { device in
-                        Toggle(isOn: Binding(get: { (draft.selectedDevices ?? []).contains { $0.id == device.id } }, set: { enabled in var selected = draft.selectedDevices ?? []; selected.removeAll { $0.id == device.id }; if enabled { selected.append(device) }; draft.selectedDevices = selected; draft.devices = "" })) { HStack { Glyph(name: "usb", size: 16).foregroundStyle(.green); Text(device.name); Spacer(); Text(availableUSB.contains(where: { $0.id == device.id }) ? "Connected" : "Disconnected").font(.caption).foregroundStyle(.secondary) } }.padding(.vertical, 5)
+                    if (draft.selectedDevices ?? []).isEmpty && USBStatus.legacyNames(draft.devices).isEmpty {
+                        Text("No devices monitored yet").font(.callout.weight(.medium))
+                        Text("Select USB devices below.").font(.caption).foregroundStyle(.secondary)
                     }
-                    if usbChoices.isEmpty && usbError.isEmpty { Text("No USB devices found. Connect a device and scan again.").foregroundStyle(.secondary) }
-                    Button("Scan USB Devices") { scanUSB() }
+                    ForEach(draft.selectedDevices ?? []) { device in
+                        let connected = availableUSB.contains { $0.id == device.id }
+                        HStack {
+                            Glyph(name: "usb", size: 17).foregroundStyle(connected ? Color.green : Color.secondary)
+                            Text(device.name); Spacer()
+                            Text(connected ? "Connected" : "Disconnected").font(.caption.weight(.semibold)).foregroundStyle(connected ? Color.green : Color.secondary)
+                            Button { toggleUSB(device, enabled: false) } label: { Glyph(name: "x", size: 15) }.buttonStyle(.borderless).help("Stop monitoring \(device.name)")
+                        }.padding(.vertical, 6)
+                    }
+                    ForEach(USBStatus.legacyNames(draft.devices), id: \.self) { name in
+                        let connected = availableUSB.contains { $0.name.caseInsensitiveCompare(name) == .orderedSame }
+                        HStack {
+                            Glyph(name: "usb", size: 17).foregroundStyle(connected ? Color.green : Color.secondary)
+                            Text(name); Spacer()
+                            Text(connected ? "Connected" : "Disconnected").font(.caption.weight(.semibold)).foregroundStyle(connected ? Color.green : Color.secondary)
+                            Button { removeLegacyUSB(name) } label: { Glyph(name: "x", size: 15) }.buttonStyle(.borderless).help("Stop monitoring \(name)")
+                        }.padding(.vertical, 6)
+                    }
+                }
+            }
+            section("Available USB Devices") {
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("Connect a device and check it to start monitoring.").font(.caption).foregroundStyle(.secondary)
+                    if !usbError.isEmpty { Text(usbError).foregroundStyle(.red) }
+                    if availableUSB.isEmpty && usbError.isEmpty {
+                        Text("No USB devices detected").font(.callout.weight(.medium))
+                        Text("Plug in a USB device and it will appear here automatically.").font(.caption).foregroundStyle(.secondary)
+                    }
+                    ForEach(availableUSB) { device in
+                        let checked = isMonitoringUSB(device)
+                        Toggle(isOn: Binding(get: { isMonitoringUSB(device) }, set: { toggleUSB(device, enabled: $0) })) {
+                            HStack {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(device.name)
+                                    if let manufacturer = device.manufacturer, !manufacturer.isEmpty { Text(manufacturer).font(.caption).foregroundStyle(.secondary) }
+                                }
+                                Spacer()
+                                if checked { Text("Monitored").font(.caption.weight(.semibold)).foregroundStyle(.green) }
+                            }
+                        }.toggleStyle(.checkbox).padding(.vertical, 5)
+                    }
+                    Button("Scan USB Devices") { Task { await scanUSB() } }
                 }
             }
         case .notifications:
@@ -275,8 +321,28 @@ struct EditorView: View {
             }
         }
     }
-    private var usbChoices: [USBDevice] { var choices = availableUSB; for device in draft.selectedDevices ?? [] where !choices.contains(where: { $0.id == device.id }) { choices.append(device) }; return choices }
-    private func scanUSB() { Task { do { availableUSB = try await Task.detached { try USBScanner.scan() }.value; usbError = "" } catch { usbError = "Could not scan USB devices: \(error.localizedDescription)" } } }
+    private func isMonitoringUSB(_ device: USBDevice) -> Bool {
+        (draft.selectedDevices ?? []).contains { $0.id == device.id } || USBStatus.legacyNames(draft.devices).contains { $0.caseInsensitiveCompare(device.name) == .orderedSame }
+    }
+    private func toggleUSB(_ device: USBDevice, enabled: Bool) {
+        var selected = draft.selectedDevices ?? []
+        selected.removeAll { $0.id == device.id }
+        if enabled { selected.append(USBDevice(id: device.id, name: device.name)) }
+        removeLegacyUSB(device.name)
+        draft.selectedDevices = selected
+    }
+    private func removeLegacyUSB(_ name: String) {
+        draft.devices = USBStatus.legacyNames(draft.devices).filter { $0.caseInsensitiveCompare(name) != .orderedSame }.joined(separator: "\n")
+    }
+    private func scanUSB() async {
+        let worker = Task.detached { try USBScanner.scan(shouldCancel: { Task.isCancelled }) }
+        do {
+            let devices = try await withTaskCancellationHandler(operation: { try await worker.value }, onCancel: { worker.cancel() })
+            guard !Task.isCancelled else { return }
+            availableUSB = devices; usbError = ""
+        } catch { if !Task.isCancelled { usbError = "Could not scan USB devices: \(error.localizedDescription)" } }
+    }
+
 }
 struct ColorSwatches: View {
     @Binding var value: String
