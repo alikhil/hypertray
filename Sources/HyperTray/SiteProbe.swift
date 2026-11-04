@@ -1,4 +1,5 @@
 import Foundation
+import Darwin
 
 struct SiteProbeResult {
     let check: SiteCheck
@@ -33,60 +34,88 @@ enum SiteProbe {
     }
 }
 
-/// Stops the transfer when URLSession delivers the response; the body is not downloaded in full.
-final class HeaderProbe: NSObject, URLSessionDataDelegate, @unchecked Sendable {
+/// Reads response headers from the system curl process without waiting for a body.
+final class HeaderProbe: @unchecked Sendable {
     private let lock = NSLock()
-    private var continuation: CheckedContinuation<Int?, Never>?
-    private var session: URLSession?
-    private var task: URLSessionDataTask?
-    private var finished = false
-    private let configuration: URLSessionConfiguration
-
-    init(configuration: URLSessionConfiguration = .ephemeral) {
-        self.configuration = configuration
-        super.init()
-    }
+    private var cancelled = false
 
     func fetch(_ request: URLRequest) async -> Int? {
         await withTaskCancellationHandler(operation: {
             await withCheckedContinuation { continuation in
-                lock.lock()
-                guard !finished else { lock.unlock(); continuation.resume(returning: nil); return }
-                self.continuation = continuation
-                configuration.timeoutIntervalForRequest = 8
-                configuration.timeoutIntervalForResource = 8
-                let session = URLSession(configuration: configuration, delegate: self, delegateQueue: nil)
-                let task = session.dataTask(with: request)
-                self.session = session
-                self.task = task
-                lock.unlock()
-                task.resume()
+                DispatchQueue.global(qos: .utility).async {
+                    continuation.resume(returning: self.run(request))
+                }
             }
-        }, onCancel: { self.finish(nil) })
+        }, onCancel: {
+            self.lock.lock(); self.cancelled = true; self.lock.unlock()
+        })
     }
-
-    @objc(URLSession:dataTask:didReceiveResponse:completionHandler:) func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse, completionHandler: @escaping @Sendable (URLSession.ResponseDisposition) -> Void) {
-        completionHandler(.cancel)
-        finish((response as? HTTPURLResponse)?.statusCode)
+    private var isCancelled: Bool {
+        lock.lock(); defer { lock.unlock() }; return cancelled
     }
-
-    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
-        finish(nil)
+    private func run(_ request: URLRequest) -> Int? {
+        guard !isCancelled, let url = request.url else { return nil }
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/curl")
+        process.arguments = ["--disable", "--silent", "--show-error", "--no-buffer", "--location", "--max-time", "8", "--max-redirs", "20", "--proto", "=http,https", "--proto-redir", "=http,https", "--suppress-connect-headers", "--user-agent", "HyperTray/1.0 (availability check)", "--dump-header", "-", "--output", "/dev/null", "--url", url.absoluteString]
+        let output = Pipe()
+        process.standardInput = FileHandle.nullDevice
+        process.standardOutput = output
+        process.standardError = FileHandle.nullDevice
+        do { try process.run() } catch { return nil }
+        let reader = output.fileHandleForReading
+        try? output.fileHandleForWriting.close()
+        let descriptor = reader.fileDescriptor
+        let flags = fcntl(descriptor, F_GETFL)
+        guard flags >= 0, fcntl(descriptor, F_SETFL, flags | O_NONBLOCK) >= 0 else {
+            if process.isRunning { _ = kill(process.processIdentifier, SIGKILL) }
+            process.waitUntilExit()
+            try? reader.close()
+            return nil
+        }
+        defer {
+            if process.isRunning { _ = kill(process.processIdentifier, SIGKILL) }
+            process.waitUntilExit()
+            try? reader.close()
+        }
+        let deadline = ProcessInfo.processInfo.systemUptime + 8.5
+        var parser = HTTPHeaderParser()
+        var buffer = [UInt8](repeating: 0, count: 4096)
+        while !isCancelled && ProcessInfo.processInfo.systemUptime < deadline {
+            let count = read(descriptor, &buffer, buffer.count)
+            if count > 0 {
+                if let code = parser.append(Data(buffer.prefix(count))) { return code }
+                if parser.exceededLimit { return nil }
+            } else if count == 0 {
+                break
+            } else if errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR {
+                break
+            } else {
+                Thread.sleep(forTimeInterval: 0.02)
+            }
+        }
+        return nil
     }
+}
 
-    private func finish(_ code: Int?) {
-        lock.lock()
-        guard !finished else { lock.unlock(); return }
-        finished = true
-        let continuation = self.continuation
-        self.continuation = nil
-        let session = self.session
-        self.session = nil
-        let task = self.task
-        self.task = nil
-        lock.unlock()
-        task?.cancel()
-        session?.invalidateAndCancel()
-        continuation?.resume(returning: code)
+/// Ignores interim and followed redirect responses and returns the final status.
+struct HTTPHeaderParser {
+    private var pending = Data()
+    private(set) var exceededLimit = false
+    mutating func append(_ bytes: Data) -> Int? {
+        pending.append(bytes)
+        if pending.count > 1_048_576 { exceededLimit = true; return nil }
+        while let end = pending.range(of: Data("\r\n\r\n".utf8)) ?? pending.range(of: Data("\n\n".utf8)) {
+            let block = String(decoding: pending[..<end.lowerBound], as: UTF8.self)
+            pending.removeSubrange(..<end.upperBound)
+            let lines = block.components(separatedBy: .newlines).map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            guard let first = lines.first, first.uppercased().hasPrefix("HTTP/"),
+                  let status = first.split(whereSeparator: { $0.isWhitespace }).dropFirst().first.flatMap({ Int($0) }) else { continue }
+            if (100..<200).contains(status) { continue }
+            let location = lines.dropFirst().contains { $0.lowercased().hasPrefix("location:") && !$0.dropFirst("location:".count).trimmingCharacters(in: .whitespaces).isEmpty }
+            if [301, 302, 303, 307, 308].contains(status) && location { continue }
+            return status
+        }
+        return nil
     }
 }

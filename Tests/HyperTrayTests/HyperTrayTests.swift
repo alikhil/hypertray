@@ -202,20 +202,13 @@ final class HyperTrayTests: XCTestCase {
         XCTAssertGreaterThan(maximum, 1)
         XCTAssertTrue(requests.allSatisfy { $0.httpMethod == "GET" && $0.value(forHTTPHeaderField: "User-Agent") == "HyperTray/1.0 (availability check)" && $0.timeoutInterval == 8 })
     }
-    func testHeaderProbeReturnsWithoutDownloadingBodyAndCancels() async {
-        let configuration = URLSessionConfiguration.ephemeral
-        configuration.protocolClasses = [HeaderOnlyURLProtocol.self]
-        let request = URLRequest(url: URL(string: "https://up.example/")!)
-        let probe = HeaderProbe(configuration: configuration)
-        XCTAssertTrue(probe.responds(to: NSSelectorFromString("URLSession:dataTask:didReceiveResponse:completionHandler:")))
-        let code = await probe.fetch(request)
-        XCTAssertEqual(code, 200)
-        let never = URLRequest(url: URL(string: "https://never.example/")!)
-        let task = Task { await HeaderProbe(configuration: configuration).fetch(never) }
-        try? await Task.sleep(nanoseconds: 50_000_000)
-        task.cancel()
-        let cancelled = await task.value
-        XCTAssertNil(cancelled)
+    func testHeaderParserHandlesPartialRedirectAndInterimResponses() {
+        var parser = HTTPHeaderParser()
+        XCTAssertNil(parser.append(Data("HTTP/1.1 100 Continue\r\n\r\nHTTP/1.1 302 Found\r\nLoc".utf8)))
+        XCTAssertNil(parser.append(Data("ation: /next\r\n\r\nHTTP/2 5".utf8)))
+        XCTAssertEqual(parser.append(Data("03 Service Unavailable\r\nContent-Length: 0\r\n\r\n".utf8)), 503)
+        var finalRedirect = HTTPHeaderParser()
+        XCTAssertEqual(finalRedirect.append(Data("HTTP/1.1 304 Not Modified\r\n\r\n".utf8)), 304)
     }
     func testSchedulerAccountsForCheckDurationAndClampsInvalidIntervals() {
         XCTAssertEqual(ScheduleDiff.delay(interval: 30, kind: .sites, elapsed: 8), 22)
@@ -230,6 +223,16 @@ final class HyperTrayTests: XCTestCase {
         let code = await HeaderProbe().fetch(URLRequest(url: url))
         XCTAssertEqual(code, 200)
         XCTAssertLessThan(Date().timeIntervalSince(started), 3)
+        let redirect = url.appendingPathComponent("redirect")
+        let redirectCode = await HeaderProbe().fetch(URLRequest(url: redirect))
+        XCTAssertEqual(redirectCode, 503)
+        let waiting = Task { await HeaderProbe().fetch(URLRequest(url: url.appendingPathComponent("stall"))) }
+        try? await Task.sleep(nanoseconds: 100_000_000)
+        let cancelledAt = Date()
+        waiting.cancel()
+        let cancelled = await waiting.value
+        XCTAssertNil(cancelled)
+        XCTAssertLessThan(Date().timeIntervalSince(cancelledAt), 2)
     }
 
     func testUSBStatusPreservesLegacyNameSelectionsAlongsideDeviceIDs() {
@@ -253,17 +256,4 @@ private actor ProbeTracker {
         active -= 1
         switch request.url?.host { case "up.example": return 200; case "down.example": return 503; default: return nil }
     }
-}
-
-private final class HeaderOnlyURLProtocol: URLProtocol {
-    override class func canInit(with request: URLRequest) -> Bool { true }
-    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
-    override func startLoading() {
-        guard request.url?.host != "never.example", let url = request.url,
-              let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: ["Content-Type": "text/plain", "Content-Length": "100000"]) else { return }
-        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
-        client?.urlProtocol(self, didLoad: Data(repeating: 0, count: 4096))
-        // Do not finish the much larger response body.
-    }
-    override func stopLoading() {}
 }
