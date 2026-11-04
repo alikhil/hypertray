@@ -42,6 +42,12 @@ struct MainView: View {
         .alert("Import from Glaze", isPresented: Binding(get: { importMessage != nil }, set: { if !$0 { importMessage = nil } })) { Button("OK") { importMessage = nil } } message: { Text(importMessage ?? "") }
         .overlay(alignment: .bottom) { if !store.message.isEmpty { Text(store.message).foregroundStyle(.red).padding().background(.regularMaterial) } }
     }
+    private func sidebarColor(_ automation: Automation) -> Color {
+        if automation.kind == .script {
+            return store.results[automation.id]?.color.map { Color(nsColor: NSColor(hex: $0)) } ?? .secondary
+        }
+        return Color(nsColor: NSColor(hex: automation.color))
+    }
     private func beginCreation(_ kind: Kind) { store.selected = nil; creation = Automation(kind: kind) }
     private func chooseGlazeStore() {
         let panel = NSOpenPanel()
@@ -68,7 +74,7 @@ struct MainView: View {
                     ForEach(store.automations) { a in
                         Button { creation = nil; store.selected = a.id } label: {
                             HStack(alignment: .top, spacing: 10) {
-                                Glyph(name: a.kind == .script ? (store.results[a.id]?.icon ?? "terminal") : a.icon, size: 16).foregroundColor(Color(nsColor: NSColor(hex: a.color))).padding(.top, 3)
+                                Glyph(name: a.kind == .script ? (store.results[a.id]?.icon ?? "terminal") : a.icon, size: 16).foregroundColor(sidebarColor(a)).opacity(a.enabled ? 1 : 0.4).padding(.top, 3)
                                 VStack(alignment: .leading, spacing: 3) {
                                     HStack(spacing: 5) { Text(a.name).lineLimit(1); Text(a.kind.shortLabel).foregroundStyle(.tertiary).font(.caption); if !a.enabled { Text("Paused").font(.caption2).padding(.horizontal, 6).padding(.vertical, 2).background(.quaternary, in: Capsule()) } }
                                     Text(a.enabled ? (store.results[a.id]?.summary ?? store.results[a.id]?.detail.components(separatedBy: "\n").first ?? "Waiting") : "Paused").font(.caption).foregroundStyle(.secondary).lineLimit(1)
@@ -147,26 +153,30 @@ struct EditorView: View {
             HStack(spacing: 14) {
                 Button(action: back) { Glyph(name: "chevron-left", size: 18).padding(7) }.buttonStyle(.bordered).clipShape(Circle()).help("Automations")
                 Text(isNew ? "New Automation" : "Edit Automation").font(.title3.weight(.semibold)); Spacer()
-                Text("Enabled").foregroundStyle(.secondary); Toggle("Enabled", isOn: $draft.enabled).labelsHidden().toggleStyle(.switch).controlSize(.small)
+                if !isNew {
+                    Text("Enabled").foregroundStyle(.secondary); Toggle("Enabled", isOn: $draft.enabled).labelsHidden().toggleStyle(.switch).controlSize(.small)
+                }
                 Button("Save") { saveDraft() }.buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
             }.padding(.horizontal, 20).padding(.vertical, 12)
             Divider()
             ScrollView {
                 VStack(alignment: .leading, spacing: 30) {
                     HStack(spacing: 25) {
-                        Glyph(name: draft.icon, size: 78).foregroundColor(Color(nsColor: NSColor(hex: draft.enabled ? ((result?.level == .partial) ? "#FF9500" : ((result?.good ?? false) ? draft.color : draft.offColor)) : draft.offColor))).frame(width: 90, height: 90)
+                        Glyph(name: previewIcon, size: 78).foregroundColor(previewColor).frame(width: 90, height: 90)
                         VStack(alignment: .leading, spacing: 7) {
                             HStack { Glyph(name: draft.kind.symbol, size: 15); Text(draft.kind.shortLabel) }.font(.caption).foregroundStyle(.secondary)
                             Text(draft.name).font(.title2.bold())
-                            Text(draft.enabled ? (result?.summary ?? result?.detail.components(separatedBy: "\n").first ?? "Waiting") : "Paused").font(.caption.weight(.semibold)).foregroundStyle((result?.good ?? false) ? Color.green : Color.secondary).padding(.horizontal, 8).padding(.vertical, 4).background(.primary.opacity(0.07), in: Capsule())
+                            Text(previewSummary).font(.caption.weight(.semibold)).foregroundStyle(previewLevel == .all ? Color.green : (previewLevel == .partial ? Color.orange : Color.secondary)).padding(.horizontal, 8).padding(.vertical, 4).background(.primary.opacity(0.07), in: Capsule())
                         }
                     }
                     section("General") {
                         settingRow("Name") { TextField("Name", text: $draft.name).textFieldStyle(.roundedBorder).frame(maxWidth: 220) }
-                        Divider()
-                        settingRow("Icon", subtitle: "Glyph shown in the menu bar.") { Button { showIcons = true } label: { HStack { Glyph(name: draft.icon, size: 17); Text("Choose icon…") } }.buttonStyle(.borderless) }
-                        settingRow("On color", subtitle: "Fills the icon as the status becomes active.") { ColorSwatches(value: $draft.color, label: "On color") }
-                        settingRow("Off color", subtitle: "Shown for the unfilled portion.") { ColorSwatches(value: $draft.offColor, label: "Off color") }
+                        if draft.kind != .script {
+                            Divider()
+                            settingRow("Icon", subtitle: "Glyph shown in the menu bar.") { Button { showIcons = true } label: { HStack { Glyph(name: draft.icon, size: 17); Text("Choose icon…") } }.buttonStyle(.borderless) }
+                            settingRow("On color", subtitle: "Fills the icon as the status becomes active.") { ColorSwatches(value: $draft.color, label: "On color") }
+                            settingRow("Off color", subtitle: "Shown for the unfilled portion.") { ColorSwatches(value: $draft.offColor, label: "Off color") }
+                        }
                     }
                     configuration
                     if !isNew {
@@ -189,7 +199,36 @@ struct EditorView: View {
         .confirmationDialog("Delete this automation?", isPresented: $confirmDelete) { Button("Delete", role: .destructive, action: delete) }
         .alert("Check websites", isPresented: Binding(get: { validationMessage != nil }, set: { if !$0 { validationMessage = nil } })) { Button("OK") { validationMessage = nil } } message: { Text(validationMessage ?? "") }
     }
+    private var previewLevel: StatusLevel {
+        guard draft.enabled else { return .none }
+        if draft.kind == .usb {
+            let checks = USBStatus.checks(available: availableUSB, selected: draft.selectedDevices ?? [], legacyNames: draft.devices)
+            let connected = checks.filter(\.connected).count
+            return connected == 0 ? .none : (connected == checks.count ? .all : .partial)
+        }
+        return result?.level ?? .none
+    }
+    private var previewIcon: String {
+        if !draft.enabled { return "pause" }
+        if draft.kind == .script { return result?.icon.flatMap { Lucide.names.contains($0) ? $0 : nil } ?? "terminal" }
+        return draft.icon
+    }
+    private var previewColor: Color {
+        if !draft.enabled { return .secondary }
+        if draft.kind == .script { return result?.color.map { Color(nsColor: NSColor(hex: $0)) } ?? .secondary }
+        switch previewLevel { case .none: return Color(nsColor: NSColor(hex: draft.offColor)); case .partial: return .orange; case .all: return Color(nsColor: NSColor(hex: draft.color)) }
+    }
+    private var previewSummary: String {
+        if !draft.enabled { return "Paused" }
+        if draft.kind == .usb {
+            let checks = USBStatus.checks(available: availableUSB, selected: draft.selectedDevices ?? [], legacyNames: draft.devices)
+            return checks.isEmpty ? "No devices selected" : "\(checks.filter(\.connected).count)/\(checks.count) connected"
+        }
+        return isNew ? "Save to start monitoring" : (result?.summary ?? result?.detail.components(separatedBy: "\n").first ?? "Checking…")
+    }
     private func saveDraft() {
+        if draft.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { draft.name = automation.name }
+        if draft.kind == .script { draft.interval = min(86_400, max(30, draft.interval.isFinite ? draft.interval : 60)) }
         if draft.kind == .sites {
             do {
                 let normalized = try SiteInput.normalize(siteRows.map(\.value))
@@ -311,11 +350,15 @@ struct EditorView: View {
             }
         case .script:
             section("Script") {
-                VStack(alignment: .leading, spacing: 12) {
-                    HStack { TextField("Script path", text: $draft.scriptPath).textFieldStyle(.roundedBorder); Button("Choose…") { let panel = NSOpenPanel(); panel.canChooseDirectories = false; if panel.runModal() == .OK { draft.scriptPath = panel.url?.path ?? "" } } }
-                    Button { showAI = true } label: { HStack { Glyph(name: "sparkles", size: 16); Text(draft.scriptPath.isEmpty ? "Generate with AI" : "Edit with AI") } }.foregroundStyle(.purple)
-                    Text("Scripts must print one JSON object containing text and/or icon within five seconds.").font(.caption).foregroundStyle(.secondary)
-                    settingRow("Refresh interval (seconds)") { TextField("Interval", value: $draft.interval, format: .number).textFieldStyle(.roundedBorder).frame(width: 100) }
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack { Text("Run any bash script on a timer — its JSON output drives the menu bar."); Link("See the scripting docs", destination: URL(string: "https://hypertray.app/docs/scripts")!) }.font(.caption).foregroundStyle(.secondary)
+                    settingRow("Script path", subtitle: "Absolute path to a bash script.") { HStack { TextField("/Users/you/status.sh", text: $draft.scriptPath).textFieldStyle(.roundedBorder); Button("Choose…") { let panel = NSOpenPanel(); panel.canChooseDirectories = false; if panel.runModal() == .OK { draft.scriptPath = panel.url?.path ?? "" } } }.frame(maxWidth: 300) }
+                    Divider()
+                    settingRow(draft.scriptPath.isEmpty ? "No script yet?" : "Need help editing the script?", subtitle: draft.scriptPath.isEmpty ? "Let AI write one from a description, then save it to your Mac." : "Describe the change you want and let AI update it.") {
+                        Button { showAI = true } label: { HStack { Glyph(name: "sparkles", size: 16); Text(draft.scriptPath.isEmpty ? "Generate with AI" : "Edit with AI") } }.foregroundStyle(.purple)
+                    }
+                    Divider()
+                    settingRow("Run every", subtitle: "How often to run the script. Minimum 30 seconds.") { HStack { TextField("Interval", value: $draft.interval, format: .number).textFieldStyle(.roundedBorder).frame(width: 90); Text("seconds").foregroundStyle(.secondary) } }
                 }
             }
         }

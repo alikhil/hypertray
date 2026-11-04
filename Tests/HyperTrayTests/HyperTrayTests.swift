@@ -283,6 +283,12 @@ final class HyperTrayTests: XCTestCase {
         XCTAssertEqual(try repository.load(), [automation])
     }
 
+    func testAppearanceChoicesFollowSystemOrExplicitTheme() {
+        XCTAssertNil(AppearanceChoice.system.colorScheme)
+        XCTAssertEqual(AppearanceChoice.light.colorScheme, .light)
+        XCTAssertEqual(AppearanceChoice.dark.colorScheme, .dark)
+    }
+
 }
 
 private actor ProbeTracker {

@@ -3,7 +3,7 @@ import Foundation
 enum Kind: String, Codable, CaseIterable, Identifiable {
     case usb, notifications, ping, sites, script
     var id: String { rawValue }
-    var label: String { switch self { case .usb: return "USB Devices"; case .notifications: return "Dock Badge"; case .ping: return "Ping"; case .sites: return "Site Monitor"; case .script: return "Script Output" } }
+    var label: String { switch self { case .usb: return "USB Monitor"; case .notifications: return "Dock Badge"; case .ping: return "Ping"; case .sites: return "Uptime"; case .script: return "Custom Script" } }
     var symbol: String { switch self { case .usb: return "usb"; case .notifications: return "bell"; case .ping: return "waves"; case .sites: return "globe"; case .script: return "terminal" } }
 }
 struct Automation: Codable, Identifiable, Equatable {

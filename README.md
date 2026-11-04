@@ -12,7 +12,7 @@ open .build-app/HyperTray.app
 swift test
 ```
 
-The app stays running when its window is closed. Reopen it from the Dock, or choose **Open HyperTray** from an automation's menu. Quit using the HyperTray menu. The app is unsigned; local macOS security settings may require approval on first launch.
+Use **HyperTray → Settings** to choose the appearance or request launch at login. macOS may require a signed app and approval in Login Items for launch at login. The app stays running when its window is closed. Reopen it from the Dock, or choose **Open HyperTray** from an automation's menu. Quit using the HyperTray menu. The build is ad-hoc signed by default; set `HYPERTRAY_SIGN_IDENTITY` to a valid Apple Development signing identity for a stable signature. Local macOS security settings may require approval on first launch.
 
 ## Automations
 

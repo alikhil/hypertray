@@ -125,7 +125,13 @@ extension NSColor { convenience init(hex: String) { let s = hex.trimmingCharacte
 @main struct HyperTrayApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) var delegate
     @StateObject var store = Store()
-    var body: some Scene { WindowGroup("HyperTray") { MainView().environmentObject(store).frame(minWidth: 760, minHeight: 520) }.commands { CommandGroup(replacing: .newItem) {} } }
+    @AppStorage("appearance") private var appearance = AppearanceChoice.system.rawValue
+    private var colorScheme: ColorScheme? { (AppearanceChoice(rawValue: appearance) ?? .system).colorScheme }
+    var body: some Scene {
+        WindowGroup("HyperTray") { MainView().environmentObject(store).frame(minWidth: 760, minHeight: 520).preferredColorScheme(colorScheme) }
+            .commands { CommandGroup(replacing: .newItem) {} }
+        Settings { SettingsView().preferredColorScheme(colorScheme) }
+    }
 }
 final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
