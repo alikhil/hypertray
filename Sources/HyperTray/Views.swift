@@ -82,10 +82,16 @@ struct MainView: View {
                             HStack(alignment: .top, spacing: 10) {
                                 Glyph(name: a.kind == .script ? (store.results[a.id]?.icon ?? "terminal") : a.icon, size: 16).foregroundColor(sidebarColor(a)).opacity(a.enabled ? 1 : 0.4).padding(.top, 3)
                                 VStack(alignment: .leading, spacing: 3) {
-                                    HStack(spacing: 5) { Text(a.name).lineLimit(1); Text(a.kind.shortLabel).foregroundStyle(.tertiary).font(.caption); if !a.enabled { Text("Paused").font(.caption2).padding(.horizontal, 6).padding(.vertical, 2).background(.quaternary, in: Capsule()) } }
+                                    HStack(spacing: 5) {
+                                        Text(a.name).lineLimit(1).truncationMode(.tail)
+                                        Text(a.kind.shortLabel).font(.caption).foregroundStyle(.tertiary).lineLimit(1).fixedSize()
+                                    }
                                     Text(a.enabled ? (store.results[a.id]?.summary ?? store.results[a.id]?.detail.components(separatedBy: "\n").first ?? "Waiting") : "Paused").font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                                }; Spacer(minLength: 0)
-                            }.frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 10).padding(.vertical, 9)
+                                }.frame(maxWidth: .infinity, alignment: .leading)
+                                if !a.enabled {
+                                    Text("Paused").font(.caption2).lineLimit(1).fixedSize().padding(.horizontal, 6).padding(.vertical, 2).background(.quaternary, in: Capsule())
+                                }
+                            }.frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 10).padding(.vertical, 4)
                                 .background(store.selected == a.id ? Color.primary.opacity(0.12) : .clear, in: RoundedRectangle(cornerRadius: 8))
                         }.buttonStyle(.plain)
                     }
