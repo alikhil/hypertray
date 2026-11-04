@@ -194,6 +194,13 @@ final class HyperTrayTests: XCTestCase {
         XCTAssertThrowsError(try SiteInput.normalize((1...7).map { "https://site\($0).example" }))
     }
 
+    func testSiteDisplayLabelsMatchPopover() {
+        XCTAssertEqual(SiteInput.displayLabel("https://example.com/"), "example.com")
+        XCTAssertEqual(SiteInput.displayLabel("https://example.com:8443/a%20b?x=1"), "example.com:8443/a%20b")
+        XCTAssertEqual(SiteInput.displayLabel("http://[::1]:8080/test"), "[::1]:8080/test")
+        XCTAssertEqual(SiteInput.displayLabel("invalid"), "invalid")
+    }
+
     func testSiteChecksRunConcurrentlyAndKeepInputOrder() async {
         let tracker = ProbeTracker()
         let results = await SiteProbe.check(["up.example", "down.example", "missing.example", "ftp://invalid.example"], fetch: { request in await tracker.respond(request) })

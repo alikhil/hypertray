@@ -6,34 +6,68 @@ struct StatusPopover: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             if let automation = store.automations.first(where: { $0.id == id }) {
-                Text(automation.name).font(.headline)
                 if automation.kind == .ping {
+                    Text(automation.name).font(.headline)
                     let samples = store.history.pingSamples(host: automation.host)
                     Text(store.results[id]?.detail ?? automation.host).font(.caption).foregroundStyle(.secondary)
                     PingDetails(samples: samples, color: Color(nsColor: NSColor(hex: automation.color)), threshold: automation.thresholdMode ? automation.threshold : nil)
                 } else if automation.kind == .usb {
                     let checks = store.results[id]?.deviceChecks ?? []
-                    Text(store.results[id]?.summary ?? store.results[id]?.detail ?? "No devices selected").font(.caption).foregroundStyle(.secondary)
-                    ForEach(checks) { device in
-                        HStack { Circle().fill(device.connected ? .green : .gray).frame(width: 8, height: 8); Text(device.name).lineLimit(1); Spacer(); Text(device.connected ? "Connected" : "Disconnected").foregroundStyle(.secondary) }.font(.callout)
+                    HStack(spacing: 12) {
+                        Glyph(name: automation.icon, size: 20).foregroundColor(Color(nsColor: NSColor(hex: automation.color)))
+                            .frame(width: 44, height: 44).background(.quaternary.opacity(0.4), in: RoundedRectangle(cornerRadius: 8))
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(automation.name).font(.headline).lineLimit(1)
+                            Text(checks.isEmpty ? "No devices selected" : "\(checks.filter(\.connected).count) of \(checks.count) devices connected").font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
+                    if checks.isEmpty {
+                        emptyState("No devices", description: "Add USB devices to start monitoring.")
+                    } else {
+                        ScrollView {
+                            VStack(spacing: 6) {
+                                ForEach(checks) { device in
+                                    HStack(spacing: 10) {
+                                        Circle().fill(device.connected ? .green : .gray).frame(width: 8, height: 8)
+                                        Text(device.name).lineLimit(1); Spacer(minLength: 4)
+                                        Text(device.connected ? "on" : "off").fontWeight(.semibold).foregroundStyle(device.connected ? Color.green : Color.secondary)
+                                    }.font(.caption).padding(.horizontal, 12).padding(.vertical, 8)
+                                        .background(.quaternary.opacity(0.35), in: RoundedRectangle(cornerRadius: 8))
+                                }
+                            }
+                        }.frame(height: min(224, CGFloat(checks.count * 38)))
                     }
                 } else {
+                    Text(automation.name).font(.headline)
                     let checks = store.results[id]?.siteChecks ?? []
-                    Text(checks.isEmpty ? (store.results[id]?.detail ?? "No sites added") : "\(checks.filter(\.ok).count)/\(checks.count) up · last 24h")
+                    Text(checks.isEmpty ? "No sites added" : "\(checks.filter(\.ok).count)/\(checks.count) up · last 24h")
                         .font(.caption).foregroundStyle(.secondary)
-                    ForEach(checks) { check in
-                        HStack {
-                            Circle().fill(check.ok ? .green : .red).frame(width: 8, height: 8)
-                            Text(check.url).lineLimit(1).truncationMode(.middle)
-                            Spacer(minLength: 8)
-                            Text(store.history.availability(url: check.url).map { String(format: "%.1f%%", $0) } ?? "—").monospacedDigit().foregroundStyle(.secondary)
-                        }.font(.callout)
+                    if checks.isEmpty {
+                        emptyState("No sites", description: "Add websites to start tracking uptime.")
+                    } else {
+                        ScrollView {
+                            VStack(spacing: 4) {
+                                ForEach(checks) { check in
+                                    HStack {
+                                        Circle().fill(check.ok ? .green : .red).frame(width: 8, height: 8)
+                                        Text(SiteInput.displayLabel(check.url)).lineLimit(1).truncationMode(.middle)
+                                        Spacer(minLength: 8)
+                                        Text(store.history.availability(url: check.url).map { String(format: "%.1f%%", $0) } ?? "—").monospacedDigit().foregroundStyle(.secondary)
+                                    }.font(.caption)
+                                }
+                            }
+                        }.frame(height: min(224, CGFloat(checks.count * 22)))
                     }
                 }
-                Divider()
-                Button("Open HyperTray") { (NSApp.delegate as? AppDelegate)?.showWindow() }.buttonStyle(.link)
             } else { Text("Automation not found") }
         }.padding(16).frame(width: 320, alignment: .leading)
+    }
+    private func emptyState(_ title: String, description: String) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(title).font(.callout.weight(.medium))
+            Text(description).font(.caption).foregroundStyle(.secondary)
+        }.frame(maxWidth: .infinity, alignment: .leading).padding(12)
+            .background(.quaternary.opacity(0.25), in: RoundedRectangle(cornerRadius: 8))
     }
  }
 struct PingDetails: View {

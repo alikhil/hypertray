@@ -8,6 +8,14 @@ struct SiteRow: Identifiable {
 enum SiteInput {
     static let maximum = 6
 
+    static func displayLabel(_ value: String) -> String {
+        guard let components = URLComponents(string: value), let host = components.host else { return value }
+        let renderedHost = host.contains(":") && !host.hasPrefix("[") ? "[\(host)]" : host
+        let port = components.port.map { ":\($0)" } ?? ""
+        let path = components.percentEncodedPath == "/" ? "" : components.percentEncodedPath
+        return renderedHost + port + path
+    }
+
     static func normalize(_ values: [String]) throws -> [String] {
         var result: [String] = []
         var seen = Set<String>()
