@@ -9,6 +9,7 @@ import AppKit
     @Published var message = ""
     private var items: [UUID: NSStatusItem] = [:]
     private var popoverHandlers: [UUID: StatusPopoverHandler] = [:]
+    private var statusMenus: [UUID: USBStatusMenuProvider] = [:]
     private var tasks: [UUID: Task<Void, Never>] = [:]
     private var scheduled: [UUID: Automation] = [:]
     private var retiring: [UUID: Task<Void, Never>] = [:]
@@ -75,6 +76,7 @@ import AppKit
         for id in diff.removed.union(diff.changed) {
             retireMonitor(id)
             popoverHandlers.removeValue(forKey: id)?.popover.close()
+            statusMenus.removeValue(forKey: id)
             if let item = items.removeValue(forKey: id) { NSStatusBar.system.removeStatusItem(item) }
             results.removeValue(forKey: id)
             scheduled.removeValue(forKey: id)
@@ -85,7 +87,13 @@ import AppKit
             guard scheduled[id] == nil, desired[id] == automation else { continue }
             scheduled[id] = automation
             let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength); items[id] = item
-            if automation.kind == .ping || automation.kind == .sites || automation.kind == .usb {
+            if automation.kind == .usb {
+                let provider = USBStatusMenuProvider(store: self, id: id)
+                statusMenus[id] = provider
+                let menu = NSMenu()
+                menu.delegate = provider
+                item.menu = menu
+            } else if automation.kind == .ping || automation.kind == .sites {
                 let handler = StatusPopoverHandler(store: self, id: id)
                 popoverHandlers[id] = handler
                 item.button?.target = handler; item.button?.action = #selector(StatusPopoverHandler.toggle(_:))
@@ -141,6 +149,7 @@ import AppKit
         for id in Array(scheduled.keys) {
             retireMonitor(id)
             popoverHandlers.removeValue(forKey: id)?.popover.close()
+            statusMenus.removeValue(forKey: id)
             if let item = items.removeValue(forKey: id) { NSStatusBar.system.removeStatusItem(item) }
             scheduled.removeValue(forKey: id)
         }
@@ -166,7 +175,8 @@ import AppKit
         button.font = NSFont.monospacedDigitSystemFont(ofSize: NSFont.systemFontSize, weight: .regular)
         button.title = statusTitle
         button.toolTip = "\(a.name) — \(result.summary ?? result.detail)"
-        guard a.kind != .ping && a.kind != .sites && a.kind != .usb else { return }
+        if a.kind == .usb { return }
+        guard a.kind != .ping && a.kind != .sites else { return }
         if a.kind == .script {
             let summary = result.summary ?? (a.scriptPath.isEmpty ? "No script selected" : "Waiting for first run…")
             let header = NSHostingView(rootView: ScriptMenuHeader(name: a.name, summary: summary))
@@ -182,6 +192,53 @@ import AppKit
         item.menu = menu
     }
 }
+
+/// USB status uses AppKit's native status-item menu. The system owns its
+/// presentation, which keeps it in the active full-screen Space.
+@MainActor final class USBStatusMenuProvider: NSObject, NSMenuDelegate {
+    private weak var store: Store?
+    private let id: UUID
+
+    init(store: Store, id: UUID) {
+        self.store = store
+        self.id = id
+    }
+
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        menu.removeAllItems()
+        guard let store, let automation = store.automations.first(where: { $0.id == id }) else { return }
+
+        let heading = NSMenuItem(title: automation.name, action: nil, keyEquivalent: "")
+        heading.isEnabled = false
+        menu.addItem(heading)
+
+        let checks = store.results[id]?.deviceChecks ?? []
+        if checks.isEmpty {
+            let empty = NSMenuItem(title: "No devices selected", action: nil, keyEquivalent: "")
+            empty.isEnabled = false
+            menu.addItem(empty)
+        } else {
+            menu.addItem(.separator())
+            for check in checks {
+                let status = check.connected ? "Connected" : "Not found"
+                let row = NSMenuItem(title: "\(check.name) — \(status)", action: nil, keyEquivalent: "")
+                row.isEnabled = false
+                menu.addItem(row)
+            }
+            let count = checks.filter(\.connected).count
+            let summary = NSMenuItem(title: "\(count) of \(checks.count) devices connected", action: nil, keyEquivalent: "")
+            summary.isEnabled = false
+            menu.addItem(.separator())
+            menu.addItem(summary)
+        }
+
+        menu.addItem(.separator())
+        let open = NSMenuItem(title: "Open HyperTray", action: #selector(AppDelegate.showWindow), keyEquivalent: "")
+        open.target = NSApp.delegate
+        menu.addItem(open)
+    }
+}
+
 struct ScriptMenuHeader: View {
     let name: String
     let summary: String
