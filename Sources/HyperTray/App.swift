@@ -146,10 +146,29 @@ import AppKit
         button.title = presentation.title.isEmpty ? "" : (symbol == nil ? presentation.title : " " + presentation.title)
         button.toolTip = "\(a.name) — \(result.summary ?? result.detail)"
         guard a.kind != .ping && a.kind != .sites && a.kind != .usb else { return }
+        if a.kind == .script {
+            let summary = result.summary ?? (a.scriptPath.isEmpty ? "No script selected" : "Waiting for first run…")
+            let header = NSHostingView(rootView: ScriptMenuHeader(name: a.name, summary: summary))
+            header.frame = NSRect(origin: .zero, size: header.fittingSize)
+            let row = NSMenuItem(title: a.name, action: nil, keyEquivalent: "")
+            row.view = header
+            let menu = NSMenu(); menu.addItem(row); item.menu = menu
+            return
+        }
         let menu = NSMenu(); let title = NSMenuItem(title: a.name, action: nil, keyEquivalent: ""); title.isEnabled = false; menu.addItem(title)
         for line in result.detail.components(separatedBy: .newlines) { let row = NSMenuItem(title: line, action: nil, keyEquivalent: ""); row.isEnabled = false; menu.addItem(row) }
         menu.addItem(.separator()); let open = NSMenuItem(title: "Open HyperTray", action: #selector(AppDelegate.showWindow), keyEquivalent: ""); open.target = NSApp.delegate; menu.addItem(open)
         item.menu = menu
+    }
+}
+private struct ScriptMenuHeader: View {
+    let name: String
+    let summary: String
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(name).lineLimit(1)
+            Text(summary).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+        }.frame(minWidth: 180, maxWidth: 280, alignment: .leading).padding(.horizontal, 12).padding(.vertical, 6)
     }
 }
 extension JSONEncoder { static var pretty: JSONEncoder { let encoder = JSONEncoder(); encoder.outputFormatting = [.prettyPrinted, .sortedKeys]; return encoder } }
