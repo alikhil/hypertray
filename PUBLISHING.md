@@ -9,7 +9,7 @@ That feed and its release assets are publicly readable only after the repository
 ## Before the first public release
 
 - Confirm the repository description, homepage, topics, and visibility.
-- Update [hypertray.app](https://hypertray.app/). The current site still describes the Glaze Store installation and Glaze AI workflow; this Swift app is standalone and stores its configuration in a local JSON file.
+- Update [hypertray.app](https://hypertray.app/) using the prepared [website copy and release checklist](WEBSITE-UPDATE.md). The deployed page still describes the Glaze Store installation and Glaze AI workflow; this Swift app is standalone and stores its configuration in a local JSON file.
 - Join the Apple Developer Program and create a **Developer ID Application** certificate. An Apple Development certificate is present on the build Mac, but it is not the distribution identity required by Apple's notarization service.
 - Configure a `notarytool` credential profile in the build Mac's Keychain. The release script expects its name in `HYPERTRAY_NOTARY_PROFILE`.
 - Keep the Sparkle Ed25519 private key in the build Mac's login Keychain. The app contains only the matching public key. Do not export the private key to GitHub or commit it.
