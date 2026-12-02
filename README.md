@@ -1,0 +1,47 @@
+# HyperTray
+
+**Put the things you check often in your Mac’s menu bar.**
+
+See whether your USB gear is connected, whether a server is reachable, or whatever your shell script reports. Each monitor gets its own spot in the menu bar.
+
+[![Build](https://github.com/alikhil/hypertray/actions/workflows/build.yml/badge.svg)](https://github.com/alikhil/hypertray/actions/workflows/build.yml)
+[![macOS 13+](https://img.shields.io/badge/macOS-13%2B-111827)](https://hypertray.app/)
+[![MIT license](https://img.shields.io/badge/license-MIT-2563eb)](LICENSE)
+
+![HyperTray showing six example automations and the monitor picker](docs/images/hypertray.png)
+
+![HyperTray items in the menu bar showing a webcam, the weather, and a focus timer](docs/images/menu-bar.png)
+
+## What it can monitor
+
+| Monitor | What you see |
+| --- | --- |
+| USB | Whether selected devices are connected |
+| Ping | Whether a host responds, plus latency and recent history |
+| Website | Whether up to six HTTP or HTTPS URLs are up, plus recent availability |
+| Script | Text or an icon from a shell script, on a schedule |
+
+A script can print `{"text":"21 °C","icon":"cloud-sun"}` to show the weather. Text is limited to 10 characters and icons use [Lucide](https://lucide.dev/icons/) names. Scripts run locally with your account’s permissions.
+
+## Get HyperTray
+
+Download the ZIP from [GitHub Releases](https://github.com/alikhil/hypertray/releases), unzip it, and move HyperTray to Applications. Requires macOS 13 or later.
+
+To build from source with Xcode command line tools and Swift 5.9 or later:
+
+```sh
+./scripts/build-app.sh
+open .build-app/HyperTray.app
+```
+
+## Configure it
+
+Create monitors in the app or edit `~/Library/Application Support/HyperTray/automations.json`. HyperTray reloads valid edits automatically. **Copy setup prompt** gives Codex, Claude Code, or another assistant the file path and format so you can set up a monitor from your terminal.
+
+Settings stay on your Mac. HyperTray has no account or analytics. Monitors use the network for the hosts you configure, and update checks use GitHub Releases.
+
+## Credits
+
+Made by [Alik Khilazhev](https://alikhil.dev/). Logo by [Lucy Skyce](https://www.behance.net/lucyskyce). AI tools were used during development.
+
+[Website](https://hypertray.app/) · [MIT license](LICENSE) · [Third-party notices](THIRD-PARTY-NOTICES.md) · [Release guide](PUBLISHING.md)

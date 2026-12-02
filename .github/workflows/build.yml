@@ -1,0 +1,32 @@
+name: Build
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Build and package HyperTray
+        run: ./scripts/build-app.sh
+      - name: Verify app bundle metadata and embedded updater
+        run: |
+          APP=".build-app/HyperTray.app"
+          plutil -lint "$APP/Contents/Info.plist"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$APP/Contents/Info.plist")" = "com.alikhil.hypertray"
+          test -d "$APP/Contents/Frameworks/Sparkle.framework"
+          test -f "$APP/Contents/Resources/Credits.html"
+          codesign --verify --deep --strict "$APP"
+      - name: Save packaged app
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: HyperTray-macos-${{ github.sha }}
+          path: .build-app/HyperTray.app
+          if-no-files-found: error
+          retention-days: 7

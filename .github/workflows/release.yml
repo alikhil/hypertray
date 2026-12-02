@@ -1,0 +1,75 @@
+name: Release HyperTray
+
+on:
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish immediately (otherwise create a draft)
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: hypertray-release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    if: github.ref == 'refs/heads/main'
+    runs-on: macos-15
+    timeout-minutes: 45
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Install Developer ID and authenticate with Apple
+        env:
+          DEVELOPER_ID_P12: ${{ secrets.DEVELOPER_ID_P12 }}
+          DEVELOPER_ID_P12_PASSWORD: ${{ secrets.DEVELOPER_ID_P12_PASSWORD }}
+          APPLE_ID: ${{ secrets.APPLE_NOTARY_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_NOTARY_PASSWORD }}
+        run: |
+          : "${DEVELOPER_ID_P12:?Missing DEVELOPER_ID_P12 secret}"
+          : "${DEVELOPER_ID_P12_PASSWORD:?Missing DEVELOPER_ID_P12_PASSWORD secret}"
+          : "${APPLE_ID:?Missing APPLE_NOTARY_ID secret}"
+          : "${APPLE_PASSWORD:?Missing APPLE_NOTARY_PASSWORD secret}"
+          umask 077
+          certificate="$RUNNER_TEMP/hypertray-developer-id.p12"
+          keychain="$RUNNER_TEMP/hypertray-signing.keychain-db"
+          trap 'unlink "$certificate"' EXIT
+          printf '%s' "$DEVELOPER_ID_P12" | base64 --decode > "$certificate"
+          keychain_password="$(openssl rand -hex 32)"
+          security create-keychain -p "$keychain_password" "$keychain"
+          security set-keychain-settings -lut 3600 "$keychain"
+          security unlock-keychain -p "$keychain_password" "$keychain"
+          security import "$certificate" -f pkcs12 -P "$DEVELOPER_ID_P12_PASSWORD" -T /usr/bin/codesign -k "$keychain"
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$keychain_password" "$keychain"
+          security list-keychains -d user -s "$keychain"
+          identity="$(security find-identity -v -p codesigning "$keychain" | sed -n 's/.*"\(Developer ID Application: [^"]*\)".*/\1/p')"
+          test -n "$identity"
+          team_id="${identity##* (}"
+          team_id="${team_id%)}"
+          [[ "$team_id" =~ ^[A-Z0-9]{10}$ ]]
+          xcrun notarytool store-credentials HyperTrayNotary --keychain "$keychain" \
+            --apple-id "$APPLE_ID" --password "$APPLE_PASSWORD" --team-id "$team_id"
+          {
+            printf 'HYPERTRAY_SIGN_IDENTITY=%s\n' "$identity"
+            printf 'HYPERTRAY_NOTARY_PROFILE=HyperTrayNotary\n'
+            printf 'HYPERTRAY_NOTARY_KEYCHAIN=%s\n' "$keychain"
+          } >> "$GITHUB_ENV"
+
+      - name: Build, notarize and release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HYPERTRAY_SPARKLE_KEY: ${{ secrets.SPARKLE_ED25519_KEY }}
+          HYPERTRAY_PUBLISH: ${{ inputs.publish }}
+        run: |
+          : "${HYPERTRAY_SPARKLE_KEY:?Missing SPARKLE_ED25519_KEY secret}"
+          version="$(cat VERSION)"
+          ./scripts/publish-release.sh "$version" "release-notes/$version.md"
