@@ -4,7 +4,7 @@ import SwiftUI
 /// Lucide 0.542.0 icon nodes and aliases.
 enum Lucide {
     private static let nodes: [String: String] = {
-        guard let url = Bundle.module.url(forResource: "lucide", withExtension: "json"),
+        guard let url = AppResources.url(forResource: "lucide", withExtension: "json"),
               let data = try? Data(contentsOf: url),
               let result = try? JSONDecoder().decode([String: String].self, from: data) else { return [:] }
         return result

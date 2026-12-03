@@ -25,7 +25,7 @@ struct AnimatedLogo: NSViewRepresentable {
     func updateNSView(_ view: WKWebView, context: Context) {
         guard context.coordinator.lastReduceMotion != reduceMotion else { return }
         context.coordinator.lastReduceMotion = reduceMotion
-        guard let url = Bundle.module.url(forResource: "hyper-logo-animated", withExtension: "svg"),
+        guard let url = AppResources.url(forResource: "hyper-logo-animated", withExtension: "svg"),
               let svg = try? String(contentsOf: url, encoding: .utf8) else { return }
         let motion = reduceMotion ? ".lens-large, .lens-small { animation: none !important; }" : ""
         let html = """
