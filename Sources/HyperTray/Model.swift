@@ -33,7 +33,8 @@ struct ScriptOutput: Decodable, Equatable {
     var icon: String?
     var text: String?
     var iconColor: String?
-    enum CodingKeys: String, CodingKey { case icon, text; case iconColor = "icon_color" }
+    var menu: ScriptMenuContent?
+    enum CodingKeys: String, CodingKey { case icon, text, menu; case iconColor = "icon_color" }
     static func parse(_ data: Data) throws -> ScriptOutput {
         var output = try JSONDecoder().decode(Self.self, from: data)
         output.icon = output.icon?.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -41,7 +42,33 @@ struct ScriptOutput: Decodable, Equatable {
         guard !(output.icon ?? "").isEmpty || !(output.text ?? "").isEmpty else { throw NSError(domain: "HyperTray", code: 1, userInfo: [NSLocalizedDescriptionKey: "Set at least an icon or text."]) }
         if let text = output.text { output.text = String(text.prefix(10)) }
         output.iconColor = output.iconColor.flatMap(normalizeScriptColor)
+        if var menu = output.menu {
+            menu.text = ScriptMenuContent.clean(menu.text, limit: 600)
+            menu.items = Array((menu.items ?? []).lazy.compactMap { item -> ScriptMenuContent.Item? in
+                guard let title = ScriptMenuContent.clean(item.title, limit: 100) else { return nil }
+                return .init(title: title, detail: ScriptMenuContent.clean(item.detail, limit: 240),
+                             icon: ScriptMenuContent.clean(item.icon, limit: 80),
+                             timestamp: ScriptMenuContent.clean(item.timestamp, limit: 40))
+            }.prefix(30))
+            output.menu = menu.text == nil && menu.items?.isEmpty != false ? nil : menu
+        }
         return output
+    }
+}
+struct ScriptMenuContent: Decodable, Equatable {
+    struct Item: Decodable, Equatable {
+        var title: String
+        var detail: String?
+        var icon: String?
+        var timestamp: String? = nil
+    }
+
+    var text: String?
+    var items: [Item]?
+
+    fileprivate static func clean(_ text: String?, limit: Int) -> String? {
+        guard let text = text?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty else { return nil }
+        return String(text.prefix(limit))
     }
 }
 func normalizeScriptColor(_ color: String) -> String? {
@@ -71,6 +98,7 @@ struct ResultState {
     var deviceChecks: [DeviceCheck] = []
     var level: StatusLevel = .none
     var summary: String? = nil
+    var scriptMenu: ScriptMenuContent? = nil
 }
 
 struct USBDevice: Codable, Identifiable, Equatable {

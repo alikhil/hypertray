@@ -10,7 +10,7 @@ import Sparkle
     @Published var message = ""
     private var items: [UUID: NSStatusItem] = [:]
     private var popoverHandlers: [UUID: StatusPopoverHandler] = [:]
-    private var statusMenus: [UUID: USBStatusMenuProvider] = [:]
+    private var statusMenus: [UUID: MonitorStatusMenuProvider] = [:]
     private var tasks: [UUID: Task<Void, Never>] = [:]
     private var scheduled: [UUID: Automation] = [:]
     private var retiring: [UUID: Task<Void, Never>] = [:]
@@ -92,8 +92,8 @@ import Sparkle
             guard scheduled[id] == nil, desired[id] == automation else { continue }
             scheduled[id] = automation
             let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength); items[id] = item
-            if automation.kind == .usb {
-                let provider = USBStatusMenuProvider(store: self, id: id)
+            if automation.kind == .usb || automation.kind == .script {
+                let provider = MonitorStatusMenuProvider(store: self, id: id)
                 statusMenus[id] = provider
                 let menu = NSMenu()
                 menu.autoenablesItems = false
@@ -181,17 +181,8 @@ import Sparkle
         button.font = NSFont.monospacedDigitSystemFont(ofSize: NSFont.systemFontSize, weight: .regular)
         button.title = statusTitle
         button.toolTip = "\(a.name) — \(result.summary ?? result.detail)"
-        if a.kind == .usb { return }
+        if a.kind == .usb || a.kind == .script { return }
         guard a.kind != .ping && a.kind != .sites else { return }
-        if a.kind == .script {
-            let summary = result.summary ?? (a.scriptPath.isEmpty ? "No script selected" : "Waiting for first run…")
-            let header = NSHostingView(rootView: ScriptMenuHeader(name: a.name, summary: summary))
-            header.frame = NSRect(origin: .zero, size: header.fittingSize)
-            let row = NSMenuItem(title: a.name, action: nil, keyEquivalent: "")
-            row.view = header
-            let menu = NSMenu(); menu.addItem(row); item.menu = menu
-            return
-        }
         let menu = NSMenu(); let title = NSMenuItem(title: a.name, action: nil, keyEquivalent: ""); title.isEnabled = false; menu.addItem(title)
         for line in result.detail.components(separatedBy: .newlines) { let row = NSMenuItem(title: line, action: nil, keyEquivalent: ""); row.isEnabled = false; menu.addItem(row) }
         menu.addItem(.separator()); let open = NSMenuItem(title: "Open HyperTray", action: #selector(AppDelegate.showWindow), keyEquivalent: ""); open.target = NSApp.delegate; menu.addItem(open)
@@ -199,9 +190,9 @@ import Sparkle
     }
 }
 
-/// USB status uses AppKit's native status-item menu. The system owns its
+/// USB and script status use AppKit's native status-item menu. The system owns its
 /// presentation, which keeps it in the active full-screen Space.
-@MainActor final class USBStatusMenuProvider: NSObject, NSMenuDelegate {
+@MainActor final class MonitorStatusMenuProvider: NSObject, NSMenuDelegate {
     private weak var store: Store?
     private let id: UUID
 
@@ -214,6 +205,20 @@ import Sparkle
         menu.removeAllItems()
         guard let store, let automation = store.automations.first(where: { $0.id == id }) else { return }
 
+        if automation.kind == .script {
+            Self.scriptItems(automation: automation, result: store.results[id]).forEach { menu.addItem($0) }
+        } else {
+            addUSBCard(to: menu, store: store, automation: automation)
+        }
+
+        menu.addItem(.separator())
+        let open = NSMenuItem(title: "Open HyperTray", action: #selector(AppDelegate.showWindow), keyEquivalent: "")
+        open.target = NSApp.delegate
+        open.isEnabled = true
+        menu.addItem(open)
+    }
+
+    private func addUSBCard(to menu: NSMenu, store: Store, automation: Automation) {
         let checks = store.results[id]?.deviceChecks ?? []
         let content = USBStatusMenuContent(id: id).environmentObject(store)
             .frame(width: 320)
@@ -226,22 +231,87 @@ import Sparkle
         let card = NSMenuItem(title: automation.name, action: nil, keyEquivalent: "")
         card.view = hostedView
         menu.addItem(card)
+    }
 
-        menu.addItem(.separator())
-        let open = NSMenuItem(title: "Open HyperTray", action: #selector(AppDelegate.showWindow), keyEquivalent: "")
-        open.target = NSApp.delegate
-        menu.addItem(open)
+    static func scriptItems(automation: Automation, result: ResultState?) -> [NSMenuItem] {
+        let content = result?.scriptMenu
+        let summary = result?.summary ?? (automation.scriptPath.isEmpty ? "No script selected" : "Waiting for first run…")
+        var items = [hostedItem(title: automation.name, view: ScriptMenuHeader(
+            name: automation.name, summary: content == nil ? summary : content?.text
+        ))]
+        let openedAt = Date()
+        for item in content?.items ?? [] {
+            items.append(hostedItem(title: item.title, view: ScriptMenuRow(item: item, openedAt: openedAt)))
+        }
+        return items
+    }
+
+    private static func hostedItem<Content: View>(title: String, view: Content) -> NSMenuItem {
+        let hosted = NSHostingView(rootView: view)
+        hosted.frame = NSRect(origin: .zero, size: hosted.fittingSize)
+        let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+        item.view = hosted
+        return item
     }
 }
 
 struct ScriptMenuHeader: View {
     let name: String
-    let summary: String
+    let summary: String?
     var body: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text(name).lineLimit(1)
-            Text(summary).font(.caption).foregroundStyle(.secondary).lineLimit(1)
-        }.frame(minWidth: 180, maxWidth: 280, alignment: .leading).padding(.horizontal, 12).padding(.vertical, 6)
+        VStack(alignment: .leading, spacing: 4) {
+            Text(name).font(.headline).lineLimit(1)
+            if let summary {
+                Text(summary).font(.caption).foregroundStyle(.secondary).lineLimit(5)
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 8)
+        .frame(width: 336, alignment: .leading)
+        .fixedSize(horizontal: false, vertical: true)
+    }
+}
+
+struct ScriptMenuRow: View {
+    let item: ScriptMenuContent.Item
+    let openedAt: Date
+
+    var body: some View {
+        HStack(spacing: 8) {
+            if let icon = item.icon {
+                Glyph(name: icon, size: 15).foregroundStyle(.secondary)
+            }
+            VStack(alignment: .leading, spacing: 1) {
+                HStack(spacing: 8) {
+                    Text(item.title).font(.callout).lineLimit(1)
+                    if let time = Self.timeLabel(item.timestamp, relativeTo: openedAt) {
+                        Spacer(minLength: 0)
+                        Text(time).font(.caption).foregroundStyle(.secondary)
+                            .lineLimit(1).layoutPriority(1)
+                    }
+                }
+                if let detail = item.detail {
+                    Text(detail).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                        .truncationMode(.middle)
+                }
+            }
+        }
+        .padding(.horizontal, 14)
+        .frame(width: 336, height: 34, alignment: .leading)
+    }
+
+    static func timeLabel(_ timestamp: String?, relativeTo now: Date, locale: Locale = .current) -> String? {
+        guard let timestamp else { return nil }
+        let seconds = Date.ISO8601FormatStyle()
+        let fractional = Date.ISO8601FormatStyle(includingFractionalSeconds: true)
+        guard let date = (try? fractional.parse(timestamp)) ?? (try? seconds.parse(timestamp)) else { return nil }
+        if abs(now.timeIntervalSince(date)) >= 7 * 24 * 60 * 60 {
+            return date.formatted(.dateTime.year().month(.abbreviated).day().locale(locale))
+        }
+        let formatter = RelativeDateTimeFormatter()
+        formatter.locale = locale
+        formatter.unitsStyle = .full
+        return formatter.localizedString(for: date, relativeTo: now)
     }
 }
 extension JSONEncoder { static var pretty: JSONEncoder { let encoder = JSONEncoder(); encoder.outputFormatting = [.prettyPrinted, .sortedKeys]; return encoder } }

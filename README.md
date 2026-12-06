@@ -23,6 +23,23 @@ See whether your USB gear is connected, whether a server is reachable, or whatev
 
 A script can print `{"text":"21 °C","icon":"cloud-sun"}` to show the weather. Text is limited to 10 characters and icons use [Lucide](https://lucide.dev/icons/) names. Scripts run locally with your account’s permissions.
 
+Add a `menu` object to show more when someone clicks the item. For example:
+
+```json
+{
+  "icon": "list",
+  "text": "3 runs",
+  "menu": {
+    "text": "Recent backup activity",
+    "items": [
+      { "title": "Backup finished", "detail": "11:42 · Mac mini", "icon": "check" }
+    ]
+  }
+}
+```
+
+`menu.text` and `menu.items` are optional. Each row has a `title` and optional `detail`, `icon`, and ISO 8601 `timestamp`. Recent timestamps appear as relative time, and older timestamps appear as a date. The menu displays up to 30 rows in the order supplied. The menu bar still uses the top-level `text` and `icon`.
+
 ## Get HyperTray
 
 Download the ZIP from [GitHub Releases](https://github.com/alikhil/hypertray/releases), unzip it, and move HyperTray to Applications. Requires macOS 13 or later.

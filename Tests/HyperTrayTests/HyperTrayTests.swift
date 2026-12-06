@@ -32,9 +32,40 @@ final class HyperTrayTests: XCTestCase {
     }
     @MainActor func testScriptMenuHeaderHasUsableSize() {
         let view = NSHostingView(rootView: ScriptMenuHeader(name: "Weather", summary: "Output: 21 °C"))
-        XCTAssertGreaterThanOrEqual(view.fittingSize.width, 180)
+        XCTAssertEqual(view.fittingSize.width, 336)
         XCTAssertGreaterThan(view.fittingSize.height, 20)
-        XCTAssertLessThanOrEqual(view.fittingSize.width, 280)
+    }
+    @MainActor func testScriptMenuCreatesAnItemForEachLogEntry() throws {
+        let rows = (1...15).map { index in
+            index.isMultiple(of: 2)
+                ? ["title": "Entry \(index)"]
+                : ["title": "Entry \(index)", "detail": String(repeating: "A long reference ", count: 15),
+                   "timestamp": "2026-12-06T10:00:00.001Z", "icon": "clock"]
+        }
+        let data = try JSONSerialization.data(withJSONObject: ["icon": "list", "menu": ["items": rows]])
+        let output = try ScriptOutput.parse(data)
+        let automation = Automation(kind: .script)
+        let items = MonitorStatusMenuProvider.scriptItems(automation: automation, result: ResultState(scriptMenu: output.menu))
+        XCTAssertEqual(items.map(\.title), [automation.name] + (1...15).map { "Entry \($0)" })
+        XCTAssertEqual(items.dropFirst().compactMap { $0.view?.frame.height }, Array(repeating: 34, count: 15))
+    }
+    @MainActor func testScriptMenuFormatsRecentAndOlderTimestamps() throws {
+        let now = try Date.ISO8601FormatStyle().parse("2026-12-06T12:00:00Z")
+        let locale = Locale(identifier: "en_US")
+        XCTAssertEqual(ScriptMenuRow.timeLabel("2026-12-06T11:55:00.000Z", relativeTo: now, locale: locale), "5 minutes ago")
+        XCTAssertEqual(ScriptMenuRow.timeLabel("2026-12-06T11:50:00Z", relativeTo: now, locale: locale), "10 minutes ago")
+        XCTAssertEqual(ScriptMenuRow.timeLabel("2026-11-29T12:00:00Z", relativeTo: now, locale: locale), "Nov 29, 2026")
+        XCTAssertNil(ScriptMenuRow.timeLabel("invalid", relativeTo: now, locale: locale))
+    }
+    func testScriptMenuKeepsUsefulRowsAndCapsTheirNumber() throws {
+        let rows = [["title": " "]] + (1...35).map { ["title": "Entry \($0)", "detail": "  More  "] }
+        let data = try JSONSerialization.data(withJSONObject: ["text": "OK", "menu": ["text": "  Recent activity  ", "items": rows]])
+        let menu = try XCTUnwrap(ScriptOutput.parse(data).menu)
+        XCTAssertEqual(menu.text, "Recent activity")
+        XCTAssertEqual(menu.items?.count, 30)
+        XCTAssertEqual(menu.items?.first?.title, "Entry 1")
+        XCTAssertEqual(menu.items?.first?.detail, "More")
+        XCTAssertNil(try ScriptOutput.parse(Data(#"{"text":"OK","menu":{"text":" ","items":[]}}"#.utf8)).menu)
     }
     func testScriptOutputTruncatesTextAndPreservesFields() throws {
         let output = try ScriptOutput.parse(Data(##"{"text":" 123456789012 ","icon":"globe","icon_color":"#abcdef"}"##.utf8))
@@ -214,7 +245,19 @@ final class HyperTrayTests: XCTestCase {
             }
         }
         XCTAssertTrue(foundOrange)
-        XCTAssertTrue(try XCTUnwrap(Lucide.statusImage("sun", color: nil)).isTemplate)
+        let template = try XCTUnwrap(Lucide.statusImage("sun", color: nil))
+        XCTAssertTrue(template.isTemplate)
+        XCTAssertEqual(template.size, icon.size)
+        let templateBitmap = try XCTUnwrap(NSBitmapImageRep(data: try XCTUnwrap(template.tiffRepresentation)))
+        XCTAssertEqual(templateBitmap.pixelsWide, bitmap.pixelsWide)
+        XCTAssertEqual(templateBitmap.pixelsHigh, bitmap.pixelsHigh)
+        for y in 0..<bitmap.pixelsHigh {
+            for x in 0..<bitmap.pixelsWide {
+                let tintedAlpha = try XCTUnwrap(bitmap.colorAt(x: x, y: y)).alphaComponent
+                let templateAlpha = try XCTUnwrap(templateBitmap.colorAt(x: x, y: y)).alphaComponent
+                XCTAssertEqual(templateAlpha, tintedAlpha, accuracy: 1 / 255)
+            }
+        }
     }
 
     func testOriginalScriptColorFormats() {
@@ -255,6 +298,11 @@ final class HyperTrayTests: XCTestCase {
         try #"printf '%s' '{"text":"OK"}'"#.write(to: file, atomically: true, encoding: .utf8)
         let success = await Monitor.check(automation)
         XCTAssertEqual(success.text, "OK"); XCTAssertNil(success.icon)
+        XCTAssertNil(success.scriptMenu)
+        try #"printf '%s' '{"text":"OK","menu":{"text":"Backup complete","items":[{"title":"Mac mini"}]}}'"#.write(to: file, atomically: true, encoding: .utf8)
+        let withMenu = await Monitor.check(automation)
+        XCTAssertEqual(withMenu.scriptMenu?.text, "Backup complete")
+        XCTAssertEqual(withMenu.scriptMenu?.items?.first?.title, "Mac mini")
     }
 
     func testProcessCancellationStopsCommand() {

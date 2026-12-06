@@ -104,7 +104,8 @@ enum Monitor {
                 do {
                     let output = try ScriptOutput.parse(Data(result.utf8))
                     let summary = output.text.map { "Output: \($0)" } ?? "Ran successfully"
-                    return ResultState(text: output.text ?? "", detail: summary, good: true, icon: output.icon, color: output.iconColor, level: .all, summary: summary)
+                    return ResultState(text: output.text ?? "", detail: summary, good: true, icon: output.icon,
+                                       color: output.iconColor, level: .all, summary: summary, scriptMenu: output.menu)
                 } catch {
                     let summary = "Invalid output — \(error.localizedDescription)"
                     return ResultState(detail: summary, icon: "circle-alert", color: "#FF9500", level: .partial, summary: summary)
